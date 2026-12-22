@@ -15,7 +15,7 @@ export interface IAssessment {
   title: string
   description: string
   type: 'coding' | 'mcq' | 'aptitude' | 'behavioral'
-  jobId: mongoose.Types.ObjectId
+  jobId?: mongoose.Types.ObjectId
   organizationId: mongoose.Types.ObjectId
   timeLimit: number
   passingScore: number
@@ -66,7 +66,7 @@ const assessmentSchema = new Schema<AssessmentDocument>(
     jobId: {
       type: Schema.Types.ObjectId,
       ref: 'Job',
-      required: true,
+      required: false,
     },
     organizationId: {
       type: Schema.Types.ObjectId,

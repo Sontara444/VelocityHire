@@ -46,6 +46,10 @@ const applicationSchema = new mongoose_1.Schema({
         ref: 'Job',
         required: true,
     },
+    assessmentId: {
+        type: mongoose_1.Schema.Types.ObjectId,
+        ref: 'Assessment',
+    },
     organizationId: {
         type: mongoose_1.Schema.Types.ObjectId,
         ref: 'Organization',

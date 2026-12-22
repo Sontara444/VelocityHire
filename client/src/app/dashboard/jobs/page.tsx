@@ -257,7 +257,7 @@ export default function JobsPage() {
       } else {
         const res = await apiFetch<{ success: boolean; data: ApiJob }>('/api/jobs', {
           method: 'POST',
-          body: JSON.stringify(body),
+          body: JSON.stringify({ ...body, status: 'active' }),
         })
         setJobs(prev => [res.data, ...prev])
       }
@@ -429,10 +429,20 @@ export default function JobsPage() {
 
                 <div className="flex items-center justify-between pt-3 border-t border-[#E8E4DD]">
                   <span className="text-xs text-[#9CA3AF]">Posted {fmtDate(job.createdAt)}</span>
-                  <Link href={`/dashboard/candidates?job=${job._id}`}
-                    className="flex items-center gap-1 text-xs font-medium text-[#0F766E] hover:text-[#115E59] transition-colors cursor-pointer">
-                    View Applicants<ChevronRight size={12} strokeWidth={1.5} />
-                  </Link>
+                  <div className="flex items-center gap-3">
+                    {job.status === 'draft' && (
+                      <button
+                        onClick={() => handleJobStatusAction(job, 'publish')}
+                        className="text-xs font-medium text-[#0F766E] hover:underline cursor-pointer"
+                      >
+                        Publish
+                      </button>
+                    )}
+                    <Link href={`/dashboard/candidates?job=${job._id}`}
+                      className="flex items-center gap-1 text-xs font-medium text-[#0F766E] hover:text-[#115E59] transition-colors cursor-pointer">
+                      View Applicants<ChevronRight size={12} strokeWidth={1.5} />
+                    </Link>
+                  </div>
                 </div>
               </motion.div>
             )

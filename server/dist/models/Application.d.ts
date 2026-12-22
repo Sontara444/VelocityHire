@@ -2,6 +2,7 @@ import mongoose, { Document } from 'mongoose';
 export interface IApplication {
     candidateId: mongoose.Types.ObjectId;
     jobId: mongoose.Types.ObjectId;
+    assessmentId?: mongoose.Types.ObjectId;
     organizationId: mongoose.Types.ObjectId;
     stage: 'applied' | 'screened' | 'assessment' | 'interview' | 'shortlisted' | 'hired' | 'rejected';
     scores: {

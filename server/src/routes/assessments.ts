@@ -27,7 +27,7 @@ const assessmentSchema = z.object({
   title: z.string().min(1),
   description: z.string().min(1),
   type: z.enum(['coding', 'mcq', 'aptitude', 'behavioral']),
-  jobId: z.string(),
+  jobId: z.string().optional().nullable(),
   timeLimit: z.number().min(1),
   passingScore: z.number().min(0).max(100),
   questions: z.array(questionSchema).default([]),
@@ -165,8 +165,10 @@ router.post(
       id: uuidv4(),
     }))
 
+    const { jobId, ...restData } = parsed.data
     const assessment = new Assessment({
-      ...parsed.data,
+      ...restData,
+      ...(jobId ? { jobId } : {}),
       questions: questionsWithIds,
       organizationId,
     })
@@ -194,17 +196,25 @@ router.get(
 
     const allApps = [...pendingApps, ...completedApps]
     const jobIds = allApps.map((a) => (a.jobId as unknown as { _id: unknown })._id).filter(Boolean)
+    const assignedIds = allApps.map((a) => a.assessmentId).filter(Boolean)
 
-    const assessments = await Assessment.find({
-      jobId: { $in: jobIds },
-      isActive: true,
-    }).select('-questions')
+    const orFilters: Record<string, unknown>[] = []
+    if (assignedIds.length > 0) orFilters.push({ _id: { $in: assignedIds } })
+    if (jobIds.length > 0) orFilters.push({ jobId: { $in: jobIds } })
 
-    const byJobId = new Map(assessments.map((a) => [String(a.jobId), a]))
+    const assessments =
+      orFilters.length > 0
+        ? await Assessment.find({ isActive: true, $or: orFilters }).select('-questions')
+        : []
+
+    const byId = new Map(assessments.map((a) => [String(a._id), a]))
+    const byJobId = new Map(
+      assessments.filter((a) => a.jobId).map((a) => [String(a.jobId), a])
+    )
 
     const pending = pendingApps.map((app) => {
       const jid = String((app.jobId as unknown as { _id: unknown })._id)
-      const a = byJobId.get(jid)
+      const a = (app.assessmentId ? byId.get(String(app.assessmentId)) : undefined) ?? byJobId.get(jid)
       const job = app.jobId as unknown as { _id: unknown; title: string; department: string } | null
       return {
         _id: String(a?._id ?? jid),
@@ -222,7 +232,7 @@ router.get(
 
     const completed = completedApps.map((app) => {
       const jid = String((app.jobId as unknown as { _id: unknown })._id)
-      const a = byJobId.get(jid)
+      const a = (app.assessmentId ? byId.get(String(app.assessmentId)) : undefined) ?? byJobId.get(jid)
       const job = app.jobId as unknown as { _id: unknown; title: string; department: string } | null
       return {
         _id: String(a?._id ?? jid),
@@ -275,6 +285,11 @@ router.put(
     }
 
     const updateData: Record<string, unknown> = { ...parsed.data }
+    const unsetData: Record<string, 1> = {}
+    if (parsed.data.jobId === '' || parsed.data.jobId === null) {
+      delete updateData.jobId
+      unsetData.jobId = 1
+    }
     if (parsed.data.questions) {
       const mapped = parsed.data.questions.map((q) => ({
         ...q,
@@ -287,9 +302,12 @@ router.put(
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Assessment not found', 404)
 
+    const updateQuery: Record<string, unknown> = { $set: updateData }
+    if (Object.keys(unsetData).length > 0) updateQuery.$unset = unsetData
+
     const assessment = await Assessment.findOneAndUpdate(
       { _id: req.params.id, organizationId },
-      { $set: updateData },
+      updateQuery,
       { new: true, runValidators: true }
     )
 
@@ -349,7 +367,7 @@ router.post(
     const application = await Application.findOneAndUpdate(
       { _id: applicationId, organizationId },
       {
-        $set: { stage: 'assessment' },
+        $set: { stage: 'assessment', assessmentId: assessment._id },
         $push: {
           stageHistory: {
             stage: 'assessment',
@@ -399,9 +417,11 @@ router.get(
     }
 
     if (req.user!.role === 'candidate') {
+      const ownershipOr: Record<string, unknown>[] = [{ assessmentId: assessment._id }]
+      if (assessment.jobId) ownershipOr.push({ jobId: assessment.jobId })
       const hasApp = await Application.exists({
         candidateId: req.user!.userId,
-        jobId: assessment.jobId,
+        $or: ownershipOr,
       })
       if (!hasApp) {
         throw new CustomError('Assessment not assigned to you', 403)
@@ -461,10 +481,12 @@ router.post(
     }
 
     if (req.user!.role === 'candidate') {
+      const ownershipOr: Record<string, unknown>[] = [{ assessmentId: assessment._id }]
+      if (assessment.jobId) ownershipOr.push({ jobId: assessment.jobId })
       const ownedApp = await Application.findOne({
         _id: applicationId,
         candidateId: req.user!.userId,
-        jobId: assessment.jobId,
+        $or: ownershipOr,
       })
       if (!ownedApp) {
         throw new CustomError('Application not found for this assessment', 403)
@@ -543,10 +565,14 @@ router.get(
       throw new CustomError('Assessment not found', 404)
     }
 
-    // Find applications with assessment scores for this assessment's job
+    // Find applications assigned to this assessment or matching its linked job
+    const matchOr: Record<string, unknown>[] = [{ assessmentId: assessment._id }]
+    if (assessment.jobId) matchOr.push({ jobId: assessment.jobId })
+
     const applications = await Application.find({
-      jobId: assessment.jobId,
+      organizationId,
       'scores.assessment': { $exists: true },
+      $or: matchOr,
     })
       .populate('candidateId', 'name email')
       .select('candidateId scores stage createdAt')

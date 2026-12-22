@@ -188,8 +188,8 @@ export default function DashboardAssessmentsPage() {
   }
 
   const handleSaveAssessment = async () => {
-    if (!title.trim() || !description.trim() || !jobId) {
-      setFormError('Title, description, and job are required.')
+    if (!title.trim() || !description.trim()) {
+      setFormError('Title and description are required.')
       return
     }
     const cleanQuestions = questions
@@ -202,15 +202,24 @@ export default function DashboardAssessmentsPage() {
     setSaving(true)
     setFormError('')
     try {
+      const payload = {
+        title: title.trim(),
+        description: description.trim(),
+        type,
+        jobId: jobId || null,
+        timeLimit,
+        passingScore,
+        questions: cleanQuestions,
+      }
       if (editingId) {
         await apiFetch(`/api/assessments/${editingId}`, {
           method: 'PUT',
-          body: JSON.stringify({ title: title.trim(), description: description.trim(), type, jobId, timeLimit, passingScore, questions: cleanQuestions }),
+          body: JSON.stringify(payload),
         })
       } else {
         await apiFetch('/api/assessments', {
           method: 'POST',
-          body: JSON.stringify({ title: title.trim(), description: description.trim(), type, jobId, timeLimit, passingScore, questions: cleanQuestions }),
+          body: JSON.stringify(payload),
         })
       }
       setModalOpen(false)
@@ -351,7 +360,7 @@ export default function DashboardAssessmentsPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filtered.map((a, idx) => {
-            const jobTitle = typeof a.jobId === 'object' && a.jobId ? a.jobId.title : 'Linked Job'
+            const jobTitle = typeof a.jobId === 'object' && a.jobId ? a.jobId.title : 'General / Any Role'
             return (
               <motion.div
                 key={a._id}
@@ -434,10 +443,10 @@ export default function DashboardAssessmentsPage() {
                       className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm" />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-[#1C1C1C] mb-1">Job Role</label>
+                    <label className="block text-xs font-medium text-[#1C1C1C] mb-1">Job Role (Optional)</label>
                     <select value={jobId} onChange={e => setJobId(e.target.value)}
                       className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm bg-white">
-                      {jobs.length === 0 && <option value="">No jobs found — post a job first</option>}
+                      <option value="">{jobs.length === 0 ? 'General / Any Role (No jobs posted yet)' : 'General / Any Role'}</option>
                       {jobs.map(j => <option key={j._id} value={j._id}>{j.title}</option>)}
                     </select>
                   </div>

@@ -67,7 +67,7 @@ const assessmentSchema = new mongoose_1.Schema({
     jobId: {
         type: mongoose_1.Schema.Types.ObjectId,
         ref: 'Job',
-        required: true,
+        required: false,
     },
     organizationId: {
         type: mongoose_1.Schema.Types.ObjectId,

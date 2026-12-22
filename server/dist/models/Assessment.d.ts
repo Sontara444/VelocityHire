@@ -13,7 +13,7 @@ export interface IAssessment {
     title: string;
     description: string;
     type: 'coding' | 'mcq' | 'aptitude' | 'behavioral';
-    jobId: mongoose.Types.ObjectId;
+    jobId?: mongoose.Types.ObjectId;
     organizationId: mongoose.Types.ObjectId;
     timeLimit: number;
     passingScore: number;

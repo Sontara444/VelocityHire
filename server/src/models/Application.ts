@@ -3,6 +3,7 @@ import mongoose, { Document, Schema } from 'mongoose'
 export interface IApplication {
   candidateId: mongoose.Types.ObjectId
   jobId: mongoose.Types.ObjectId
+  assessmentId?: mongoose.Types.ObjectId
   organizationId: mongoose.Types.ObjectId
   stage:
     | 'applied'
@@ -57,6 +58,10 @@ const applicationSchema = new Schema<ApplicationDocument>(
       type: Schema.Types.ObjectId,
       ref: 'Job',
       required: true,
+    },
+    assessmentId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Assessment',
     },
     organizationId: {
       type: Schema.Types.ObjectId,
