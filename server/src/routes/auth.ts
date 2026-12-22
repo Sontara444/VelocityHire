@@ -1,7 +1,9 @@
 import { Router, Request, Response } from 'express'
+import mongoose from 'mongoose'
 import jwt from 'jsonwebtoken'
 import { z } from 'zod'
 import { User } from '../models/User'
+import { Organization } from '../models/Organization'
 import { authMiddleware } from '../middleware/auth'
 import { asyncWrapper, CustomError } from '../middleware/errorHandler'
 
@@ -13,7 +15,28 @@ const registerSchema = z.object({
   password: z.string().min(8),
   role: z.enum(['recruiter', 'candidate', 'admin']).default('candidate'),
   organizationId: z.string().optional(),
+  companyName: z.string().trim().min(2).optional(),
 })
+
+async function createWorkspaceOrg(
+  userId: mongoose.Types.ObjectId,
+  ownerName: string,
+  email: string,
+  companyName?: string
+): Promise<mongoose.Types.ObjectId> {
+  const rawBase = (companyName || email.split('@')[1] || 'workspace')
+    .toLowerCase()
+    .replace(/[^a-z0-9.-]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'workspace'
+  const domain = `${rawBase}-${userId.toString().slice(-6)}`
+  const org = await Organization.create({
+    name: companyName || `${ownerName.trim()}'s Workspace`,
+    domain,
+    plan: 'starter',
+    recruiterCount: 1,
+  })
+  return org._id as mongoose.Types.ObjectId
+}
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -39,19 +62,30 @@ router.post(
       throw new CustomError(parsed.error.errors[0].message, 400)
     }
 
-    const { name, email, password, role, organizationId } = parsed.data
+    const { name, email, password, role, organizationId, companyName } = parsed.data
 
     const existing = await User.findOne({ email })
     if (existing) {
       throw new CustomError('Email already registered', 409)
     }
 
+    const userId = new mongoose.Types.ObjectId()
+    let resolvedOrgId: mongoose.Types.ObjectId | undefined =
+      organizationId && mongoose.Types.ObjectId.isValid(organizationId)
+        ? new mongoose.Types.ObjectId(organizationId)
+        : undefined
+
+    if (!resolvedOrgId && (role === 'recruiter' || role === 'admin')) {
+      resolvedOrgId = await createWorkspaceOrg(userId, name, email, companyName)
+    }
+
     const user = new User({
+      _id: userId,
       name,
       email,
       password,
       role,
-      organizationId: organizationId || undefined,
+      organizationId: resolvedOrgId,
     })
 
     await user.save()
@@ -99,6 +133,14 @@ router.post(
 
     if (!user.isActive) {
       throw new CustomError('Account is deactivated', 403)
+    }
+
+    if ((user.role === 'recruiter' || user.role === 'admin') && !user.organizationId) {
+      user.organizationId = await createWorkspaceOrg(
+        user._id as mongoose.Types.ObjectId,
+        user.name,
+        user.email
+      )
     }
 
     user.lastLogin = new Date()

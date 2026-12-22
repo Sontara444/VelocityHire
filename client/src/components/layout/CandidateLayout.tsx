@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { Zap, Menu, X, Bell, ChevronDown, User, LogOut } from 'lucide-react'
-import { getUser, clearAuth, type AuthUser } from '@/lib/auth'
+import { getUser, getToken, clearAuth, type AuthUser } from '@/lib/auth'
 
 const NAV_LINKS = [
   { label: 'Dashboard',   href: '/candidate'              },
@@ -28,10 +28,23 @@ export default function CandidateLayout({ children }: CandidateLayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [dropdownOpen, setDropdownOpen]     = useState(false)
   const [user, setUser] = useState<AuthUser | null>(null)
+  const [authorized, setAuthorized] = useState(false)
 
   useEffect(() => {
-    setUser(getUser())
-  }, [])
+    const token = getToken()
+    const storedUser = getUser()
+    if (!token || !storedUser) {
+      clearAuth()
+      router.replace('/login')
+      return
+    }
+    if (storedUser.role !== 'candidate') {
+      router.replace('/dashboard')
+      return
+    }
+    setUser(storedUser)
+    setAuthorized(true)
+  }, [router])
 
   const handleSignOut = () => {
     clearAuth()
@@ -42,6 +55,14 @@ export default function CandidateLayout({ children }: CandidateLayoutProps) {
   const displayEmail    = user?.email    ?? ''
   const displayInitials = user?.name ? initials(user.name) : 'C'
 
+  if (!authorized) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#FAF8F5]">
+        <div className="w-6 h-6 rounded-full border-2 border-[#0F766E]/30 border-t-[#0F766E] animate-spin" />
+      </div>
+    )
+  }
+
   return (
     <div className="min-h-screen bg-[#FAF8F5]">
       {/* HEADER */}
@@ -49,7 +70,7 @@ export default function CandidateLayout({ children }: CandidateLayoutProps) {
         <div className="max-w-6xl mx-auto px-6 h-14 flex items-center justify-between">
           {/* Logo + Nav */}
           <div className="flex items-center gap-8">
-            <Link href="/candidate" className="flex items-center gap-2 cursor-pointer">
+            <Link href="/" className="flex items-center gap-2 hover:opacity-85 transition-opacity cursor-pointer">
               <div className="w-7 h-7 bg-[#0F766E] rounded-lg flex items-center justify-center flex-shrink-0">
                 <Zap size={14} strokeWidth={1.5} className="text-white" />
               </div>

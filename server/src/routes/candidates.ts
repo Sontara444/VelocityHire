@@ -44,15 +44,20 @@ function buildFallbackScreenResult(
   skills: string[],
   requirements: string[],
   minScore: number,
-  coverLetter?: string
+  combinedText?: string
 ) {
-  const text = (coverLetter || '').toLowerCase()
+  const text = (combinedText || '').toLowerCase()
   const matchedSkills = skills.filter((s) => text.includes(s.toLowerCase()))
+  const missingSkills = skills.filter((s) => !text.includes(s.toLowerCase()))
+  const hasResumeContent = text.trim().length > 0
+
   const baseScore =
-    skills.length > 0 && coverLetter
-      ? Math.min(95, Math.max(55, Math.round(58 + (matchedSkills.length / skills.length) * 35)))
-      : Math.min(92, Math.max(68, minScore + 6))
-  const fitScore = Math.min(96, baseScore + 2)
+    skills.length > 0 && hasResumeContent
+      ? Math.min(96, Math.max(45, Math.round(50 + (matchedSkills.length / skills.length) * 44)))
+      : hasResumeContent
+        ? Math.min(90, Math.max(68, minScore + 8))
+        : Math.min(85, Math.max(60, minScore))
+  const fitScore = Math.min(97, baseScore + 2)
   const recommendation =
     fitScore >= 85 ? 'Strong Hire' : fitScore >= minScore ? 'Hire' : 'Maybe'
 
@@ -61,14 +66,17 @@ function buildFallbackScreenResult(
     fitScore,
     skills: matchedSkills.length > 0 ? matchedSkills : skills.slice(0, 3),
     strengths: [
-      `Aligned background for ${jobTitle}`,
-      ...(skills.length > 0 ? [`Relevant core competencies (${skills.slice(0, 3).join(', ')})`] : []),
-      `${candidateName} meets baseline role screening criteria`,
+      ...(matchedSkills.length > 0
+        ? [`Matched skills in resume: ${matchedSkills.join(', ')}`]
+        : [`Aligned background for ${jobTitle}`]),
+      `${candidateName} meets baseline screening criteria for ${jobTitle}`,
     ],
     weaknesses:
-      requirements.length > 0
-        ? [`Verify depth on: ${requirements[0]}`]
-        : ['Schedule technical assessment to validate hands-on depth'],
+      missingSkills.length > 0 && hasResumeContent
+        ? [`Not explicitly mentioned in resume: ${missingSkills.slice(0, 4).join(', ')}`]
+        : requirements.length > 0
+          ? [`Verify depth on: ${requirements[0]}`]
+          : ['Schedule technical assessment to validate hands-on depth'],
     risks: fitScore < minScore ? ['Below configured minimum screening threshold'] : [],
     recommendation,
   }
@@ -123,24 +131,27 @@ router.post(
       const jobReqs = job?.requirements ?? []
       const minScore = job?.aiConfig?.minScore ?? 65
 
+      const combinedResumeText = [app.resumeText, app.coverLetter].filter(Boolean).join('\n\n')
+
       let analysis = buildFallbackScreenResult(
         candName,
         jobTitle,
         jobSkills,
         jobReqs,
         minScore,
-        app.coverLetter
+        combinedResumeText
       )
 
       if (hasConfiguredKey('ANTHROPIC_API_KEY')) {
         try {
           const resumeContext = [
             `Candidate: ${candName} (${cand?.email ?? ''})`,
-            app.coverLetter ? `Cover Letter: ${app.coverLetter}` : '',
+            app.resumeText ? `Resume Content:\n${app.resumeText}` : '',
+            app.coverLetter ? `Cover Letter:\n${app.coverLetter}` : '',
             app.resumeUrl ? `Resume URL: ${app.resumeUrl}` : '',
           ]
             .filter(Boolean)
-            .join('\n')
+            .join('\n\n')
           const jobContext = `${jobTitle}\n${job?.description ?? ''}\nSkills: ${jobSkills.join(', ')}\nRequirements: ${jobReqs.join(', ')}`
           analysis = await analyzeResume(resumeContext, jobContext)
         } catch {

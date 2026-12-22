@@ -5,9 +5,9 @@ import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Briefcase, Search, MapPin, Clock, DollarSign, Building2,
-  CheckCircle, ArrowRight, X, Users,
+  CheckCircle, ArrowRight, X, Users, Upload, FileText,
 } from 'lucide-react'
-import { apiFetch } from '@/lib/api'
+import { apiFetch, apiUpload } from '@/lib/api'
 
 interface PublicJob {
   _id: string
@@ -52,7 +52,12 @@ export default function CandidateJobsPage() {
   // Apply modal state
   const [selectedJob, setSelectedJob] = useState<PublicJob | null>(null)
   const [defaultResumeUrl, setDefaultResumeUrl] = useState('')
+  const [defaultResumeFilename, setDefaultResumeFilename] = useState('')
+  const [defaultResumeText, setDefaultResumeText] = useState('')
   const [resumeUrl, setResumeUrl] = useState('')
+  const [resumeFilename, setResumeFilename] = useState('')
+  const [resumeText, setResumeText] = useState('')
+  const [uploadingFile, setUploadingFile] = useState(false)
   const [coverLetter, setCoverLetter] = useState('')
   const [source, setSource] = useState('Direct Apply')
   const [applying, setApplying] = useState(false)
@@ -63,7 +68,7 @@ export default function CandidateJobsPage() {
     const [jobsRes, appsRes, meRes] = await Promise.allSettled([
       apiFetch<{ success: boolean; data: PublicJob[] }>('/api/jobs/public?limit=50'),
       apiFetch<{ success: boolean; data: MyApplication[] }>('/api/applications/me'),
-      apiFetch<{ success: boolean; user: { resumeUrl?: string } }>('/api/auth/me'),
+      apiFetch<{ success: boolean; user: { resumeUrl?: string; resumeFilename?: string; resumeText?: string } }>('/api/auth/me'),
     ])
     if (jobsRes.status === 'fulfilled') setJobs(jobsRes.value.data)
     if (appsRes.status === 'fulfilled') {
@@ -74,8 +79,10 @@ export default function CandidateJobsPage() {
       }
       setAppliedByJobId(m)
     }
-    if (meRes.status === 'fulfilled' && meRes.value.user?.resumeUrl) {
-      setDefaultResumeUrl(meRes.value.user.resumeUrl)
+    if (meRes.status === 'fulfilled' && meRes.value.user) {
+      if (meRes.value.user.resumeUrl) setDefaultResumeUrl(meRes.value.user.resumeUrl)
+      if (meRes.value.user.resumeFilename) setDefaultResumeFilename(meRes.value.user.resumeFilename)
+      if (meRes.value.user.resumeText) setDefaultResumeText(meRes.value.user.resumeText)
     }
     setLoading(false)
   }, [])
@@ -87,10 +94,35 @@ export default function CandidateJobsPage() {
   const openApplyModal = (job: PublicJob) => {
     setSelectedJob(job)
     setResumeUrl(defaultResumeUrl)
+    setResumeFilename(defaultResumeFilename)
+    setResumeText(defaultResumeText)
     setCoverLetter('')
     setSource('Direct Apply')
     setApplyError('')
     setApplySuccessAppId('')
+  }
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setUploadingFile(true)
+    setApplyError('')
+    try {
+      const fd = new FormData()
+      fd.append('resume', file)
+      const res = await apiUpload<{
+        success: boolean
+        data: { resumeUrl: string; originalName: string; resumeText: string }
+      }>('/api/uploads/resume', fd)
+      setResumeUrl(res.data.resumeUrl)
+      setResumeFilename(res.data.originalName)
+      setResumeText(res.data.resumeText)
+    } catch (err) {
+      setApplyError(err instanceof Error ? err.message : 'Failed to upload resume')
+    } finally {
+      setUploadingFile(false)
+    }
   }
 
   const handleApplySubmit = async () => {
@@ -103,6 +135,8 @@ export default function CandidateJobsPage() {
         body: JSON.stringify({
           jobId: selectedJob._id,
           resumeUrl: resumeUrl.trim() || undefined,
+          resumeFilename: resumeFilename.trim() || undefined,
+          resumeText: resumeText || undefined,
           coverLetter: coverLetter.trim() || undefined,
           source,
         }),
@@ -318,11 +352,37 @@ export default function CandidateJobsPage() {
                 ) : (
                   <div className="space-y-3 pt-2 border-t border-[#E8E4DD]">
                     <div>
-                      <label className="block text-xs font-medium text-[#1C1C1C] mb-1">Resume Link / Portfolio URL</label>
+                      <label className="block text-xs font-medium text-[#1C1C1C] mb-1.5">Resume (Upload PDF / TXT or paste URL)</label>
+                      <div className="flex items-center justify-between gap-2 bg-[#FAF8F5] border border-[#E8E4DD] rounded-lg px-3 py-2 mb-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <FileText size={14} className="text-[#0F766E] flex-shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-[#1C1C1C] truncate">
+                              {resumeFilename || (resumeUrl ? 'Resume link attached' : 'No file selected')}
+                            </p>
+                            {resumeText && (
+                              <p className="text-[11px] text-[#16A34A]">
+                                {resumeText.length.toLocaleString()} chars extracted
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <label className="inline-flex items-center gap-1 bg-white border border-[#E8E4DD] hover:bg-[#F5F3EF] text-[#1C1C1C] text-xs font-medium px-2.5 py-1.5 rounded-lg cursor-pointer flex-shrink-0">
+                          <Upload size={12} />
+                          {uploadingFile ? 'Uploading…' : 'Upload PDF'}
+                          <input
+                            type="file"
+                            accept=".pdf,.txt,application/pdf,text/plain"
+                            onChange={handleFileUpload}
+                            disabled={uploadingFile}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
                       <input
                         value={resumeUrl}
                         onChange={e => setResumeUrl(e.target.value)}
-                        placeholder="https://drive.google.com/..."
+                        placeholder="Or paste resume URL (https://...)"
                         className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm"
                       />
                     </div>

@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 const dotenv_1 = require("dotenv");
 (0, dotenv_1.config)({ path: '.env' });
+const path_1 = __importDefault(require("path"));
 const express_1 = __importDefault(require("express"));
 const cors_1 = __importDefault(require("cors"));
 const helmet_1 = __importDefault(require("helmet"));
@@ -19,6 +20,7 @@ const applications_1 = __importDefault(require("./routes/applications"));
 const assessments_1 = __importDefault(require("./routes/assessments"));
 const interviews_1 = __importDefault(require("./routes/interviews"));
 const analytics_1 = __importDefault(require("./routes/analytics"));
+const uploads_1 = __importDefault(require("./routes/uploads"));
 const app = (0, express_1.default)();
 const PORT = process.env.PORT || 3001;
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
@@ -34,7 +36,9 @@ const limiter = (0, express_rate_limit_1.default)({
     },
 });
 // Middleware
-app.use((0, helmet_1.default)());
+app.use((0, helmet_1.default)({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+}));
 app.use((0, cors_1.default)({
     origin: CLIENT_URL,
     credentials: true,
@@ -43,6 +47,7 @@ app.use((0, cors_1.default)({
 }));
 app.use(express_1.default.json({ limit: '10mb' }));
 app.use(express_1.default.urlencoded({ extended: true, limit: '10mb' }));
+app.use('/uploads', express_1.default.static(path_1.default.resolve(process.cwd(), 'uploads')));
 app.use((0, morgan_1.default)('dev'));
 app.use(limiter);
 // Health check
@@ -61,6 +66,7 @@ app.use('/api/applications', applications_1.default);
 app.use('/api/assessments', assessments_1.default);
 app.use('/api/interviews', interviews_1.default);
 app.use('/api/analytics', analytics_1.default);
+app.use('/api/uploads', uploads_1.default);
 // 404 handler
 app.use((_req, res) => {
     res.status(404).json({

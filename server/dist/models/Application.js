@@ -73,6 +73,12 @@ const applicationSchema = new mongoose_1.Schema({
     resumeUrl: {
         type: String,
     },
+    resumeText: {
+        type: String,
+    },
+    resumeFilename: {
+        type: String,
+    },
     coverLetter: {
         type: String,
     },

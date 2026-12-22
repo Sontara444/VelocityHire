@@ -11,6 +11,8 @@ export interface IApplication {
         overall?: number;
     };
     resumeUrl?: string;
+    resumeText?: string;
+    resumeFilename?: string;
     coverLetter?: string;
     source?: string;
     aiAnalysis?: {

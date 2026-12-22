@@ -12,6 +12,8 @@ router.use(authMiddleware)
 const applySchema = z.object({
   jobId: z.string().min(1),
   resumeUrl: z.string().trim().optional(),
+  resumeText: z.string().optional(),
+  resumeFilename: z.string().trim().optional(),
   coverLetter: z.string().trim().optional(),
   source: z.string().trim().optional(),
 })
@@ -25,7 +27,7 @@ router.post(
       throw new CustomError(parsed.error.errors[0].message, 400)
     }
 
-    const { jobId, resumeUrl, coverLetter, source } = parsed.data
+    const { jobId, resumeUrl, resumeText, resumeFilename, coverLetter, source } = parsed.data
 
     const job = await Job.findOne({ _id: jobId, status: 'active' })
     if (!job) {
@@ -40,8 +42,10 @@ router.post(
       throw new CustomError('You have already applied to this position', 409)
     }
 
-    const candidateUser = await User.findById(req.user!.userId).select('resumeUrl')
+    const candidateUser = await User.findById(req.user!.userId).select('resumeUrl resumeText resumeFilename')
     const finalResumeUrl = resumeUrl || candidateUser?.resumeUrl || undefined
+    const finalResumeText = resumeText !== undefined ? resumeText : candidateUser?.resumeText || undefined
+    const finalResumeFilename = resumeFilename || candidateUser?.resumeFilename || undefined
 
     const application = await Application.create({
       candidateId: req.user!.userId,
@@ -49,6 +53,8 @@ router.post(
       organizationId: job.organizationId,
       stage: 'applied',
       resumeUrl: finalResumeUrl,
+      resumeText: finalResumeText,
+      resumeFilename: finalResumeFilename,
       coverLetter: coverLetter || undefined,
       source: source || 'Direct Apply',
       stageHistory: [

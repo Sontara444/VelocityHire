@@ -2,12 +2,14 @@
 
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
 import {
   ArrowLeft, CheckCircle, AlertTriangle, Shield, Download,
   Flag, ChevronRight, Clock, Video, Camera, Eye, Monitor, User,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
+import { getToken, getUser, clearAuth } from '@/lib/auth'
 
 interface ProctoringEvent {
   time: number
@@ -92,6 +94,7 @@ function StatusBadge({ status, label }: { status: StatusType; label: string }) {
 }
 
 export default function ProctoringReportPage({ params }: { params: { id: string } }) {
+  const router = useRouter()
   const [interview, setInterview] = useState<ApiInterviewDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [updating, setUpdating] = useState(false)
@@ -99,6 +102,17 @@ export default function ProctoringReportPage({ params }: { params: { id: string 
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
+    const token = getToken()
+    const user = getUser()
+    if (!token || !user) {
+      clearAuth()
+      router.replace('/login')
+      return
+    }
+    if (user.role === 'candidate') {
+      router.replace('/candidate')
+      return
+    }
     apiFetch<{ success: boolean; data: ApiInterviewDetail }>(`/api/interviews/${params.id}`)
       .then(r => {
         setInterview(r.data)
@@ -106,7 +120,7 @@ export default function ProctoringReportPage({ params }: { params: { id: string 
       })
       .catch(() => {})
       .finally(() => setLoading(false))
-  }, [params.id])
+  }, [params.id, router])
 
   const handleProctoringDecision = async (status: 'flagged' | 'cleared') => {
     if (!interview || updating) return

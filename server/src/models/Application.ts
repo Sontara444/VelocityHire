@@ -19,6 +19,8 @@ export interface IApplication {
     overall?: number
   }
   resumeUrl?: string
+  resumeText?: string
+  resumeFilename?: string
   coverLetter?: string
   source?: string
   aiAnalysis?: {
@@ -81,6 +83,12 @@ const applicationSchema = new Schema<ApplicationDocument>(
       overall: { type: Number },
     },
     resumeUrl: {
+      type: String,
+    },
+    resumeText: {
+      type: String,
+    },
+    resumeFilename: {
       type: String,
     },
     coverLetter: {

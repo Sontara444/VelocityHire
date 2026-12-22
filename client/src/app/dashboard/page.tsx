@@ -117,6 +117,7 @@ function CustomTooltip({ active, payload, label }: { active?: boolean; payload?:
 
 export default function DashboardPage() {
   const [firstName, setFirstName]         = useState('')
+  const [greeting, setGreeting]           = useState('Welcome back')
   const [today, setToday]                 = useState('')
   const [overview, setOverview]           = useState<Overview | null>(null)
   const [funnel, setFunnel]               = useState<FunnelItem[]>([])
@@ -161,7 +162,10 @@ export default function DashboardPage() {
   useEffect(() => {
     const u = getUser()
     setFirstName(u?.name?.split(' ')[0] ?? 'there')
-    setToday(new Date().toLocaleDateString('en-US', {
+    const now = new Date()
+    const hour = now.getHours()
+    setGreeting(hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening')
+    setToday(now.toLocaleDateString('en-US', {
       weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
     }))
     loadDashboard()
@@ -215,7 +219,7 @@ export default function DashboardPage() {
       >
         <div>
           <h1 className="text-2xl font-semibold text-[#1C1C1C] tracking-tight">
-            Good morning, {firstName}
+            {greeting}, {firstName}
           </h1>
           <p className="text-sm text-[#6B6B6B] mt-0.5">{today}</p>
         </div>

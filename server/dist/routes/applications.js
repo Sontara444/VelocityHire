@@ -12,6 +12,8 @@ router.use(auth_1.authMiddleware);
 const applySchema = zod_1.z.object({
     jobId: zod_1.z.string().min(1),
     resumeUrl: zod_1.z.string().trim().optional(),
+    resumeText: zod_1.z.string().optional(),
+    resumeFilename: zod_1.z.string().trim().optional(),
     coverLetter: zod_1.z.string().trim().optional(),
     source: zod_1.z.string().trim().optional(),
 });
@@ -21,7 +23,7 @@ router.post('/', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     if (!parsed.success) {
         throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
     }
-    const { jobId, resumeUrl, coverLetter, source } = parsed.data;
+    const { jobId, resumeUrl, resumeText, resumeFilename, coverLetter, source } = parsed.data;
     const job = await Job_1.Job.findOne({ _id: jobId, status: 'active' });
     if (!job) {
         throw new errorHandler_1.CustomError('Active job not found', 404);
@@ -33,14 +35,18 @@ router.post('/', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     if (existing) {
         throw new errorHandler_1.CustomError('You have already applied to this position', 409);
     }
-    const candidateUser = await User_1.User.findById(req.user.userId).select('resumeUrl');
+    const candidateUser = await User_1.User.findById(req.user.userId).select('resumeUrl resumeText resumeFilename');
     const finalResumeUrl = resumeUrl || candidateUser?.resumeUrl || undefined;
+    const finalResumeText = resumeText !== undefined ? resumeText : candidateUser?.resumeText || undefined;
+    const finalResumeFilename = resumeFilename || candidateUser?.resumeFilename || undefined;
     const application = await Application_1.Application.create({
         candidateId: req.user.userId,
         jobId: job._id,
         organizationId: job.organizationId,
         stage: 'applied',
         resumeUrl: finalResumeUrl,
+        resumeText: finalResumeText,
+        resumeFilename: finalResumeFilename,
         coverLetter: coverLetter || undefined,
         source: source || 'Direct Apply',
         stageHistory: [

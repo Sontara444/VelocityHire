@@ -1,11 +1,11 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Zap, Eye, EyeOff, ArrowRight, CheckCircle } from 'lucide-react'
 import { motion } from 'framer-motion'
-import { saveAuth } from '@/lib/auth'
+import { saveAuth, getToken, getUser } from '@/lib/auth'
 
 type Role = 'recruiter' | 'candidate'
 
@@ -15,6 +15,7 @@ export default function SignupPage() {
   const router = useRouter()
   const [role, setRole] = useState<Role>('recruiter')
   const [name, setName] = useState('')
+  const [companyName, setCompanyName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -23,12 +24,24 @@ export default function SignupPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
+  useEffect(() => {
+    const token = getToken()
+    const user = getUser()
+    if (token && user) {
+      router.replace(user.role === 'candidate' ? '/candidate' : '/dashboard')
+    }
+  }, [router])
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
 
     if (!name.trim() || !email || !password || !confirmPassword) {
       setError('Please fill in all fields.')
+      return
+    }
+    if (role === 'recruiter' && companyName.trim() && companyName.trim().length < 2) {
+      setError('Company name must be at least 2 characters.')
       return
     }
     if (password.length < 8) {
@@ -45,7 +58,13 @@ export default function SignupPage() {
       const res = await fetch(`${API}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), email, password, role }),
+        body: JSON.stringify({
+          name: name.trim(),
+          email,
+          password,
+          role,
+          ...(role === 'recruiter' && companyName.trim() ? { companyName: companyName.trim() } : {}),
+        }),
       })
       const data = await res.json()
       if (!res.ok) {
@@ -160,6 +179,22 @@ export default function SignupPage() {
                 className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2.5 text-sm text-[#1C1C1C] placeholder-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-colors"
               />
             </div>
+
+            {/* Company name (recruiter) */}
+            {role === 'recruiter' && (
+              <div>
+                <label className="block text-xs font-medium text-[#1C1C1C] mb-1.5">
+                  Company name <span className="text-[#9CA3AF] font-normal">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={companyName}
+                  onChange={e => setCompanyName(e.target.value)}
+                  placeholder="Acme Inc."
+                  className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2.5 text-sm text-[#1C1C1C] placeholder-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-colors"
+                />
+              </div>
+            )}
 
             {/* Email */}
             <div>

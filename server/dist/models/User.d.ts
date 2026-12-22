@@ -30,6 +30,8 @@ export interface IUser {
     headline?: string;
     skills?: string[];
     resumeUrl?: string;
+    resumeText?: string;
+    resumeFilename?: string;
     bio?: string;
     preferences?: IUserPreferences;
     lastLogin?: Date;

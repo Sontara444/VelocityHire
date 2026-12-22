@@ -29,6 +29,9 @@ interface ApiReport {
     notes: { _id: string; recruiterId: { _id: string; name: string } | null; content: string; createdAt: string }[]
     stageHistory: { stage: string; changedAt: string; changedBy: { name: string } | null }[]
     resumeUrl?: string
+    resumeText?: string
+    resumeFilename?: string
+    coverLetter?: string
     createdAt: string
     updatedAt: string
   }
@@ -272,6 +275,44 @@ function OverviewTab({ report }: { report: ApiReport }) {
               <Radar name="Score" dataKey="score" stroke="#0F766E" fill="#0F766E" fillOpacity={0.12} strokeWidth={1.5} />
             </RadarChart>
           </ResponsiveContainer>
+        </div>
+      )}
+
+      {/* Parsed Resume / Cover Letter */}
+      {(report.application.resumeText || report.application.coverLetter) && (
+        <div className="bg-white border border-[#E8E4DD] rounded-xl p-5 shadow-sm space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-[#1C1C1C] flex items-center gap-2">
+              <FileText className="w-4 h-4 text-[#0F766E]" strokeWidth={1.5} />
+              {report.application.resumeFilename
+                ? `Resume — ${report.application.resumeFilename}`
+                : 'Resume & Application Summary'}
+            </h3>
+            {report.application.resumeUrl && (
+              <a
+                href={report.application.resumeUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs font-medium text-[#0F766E] hover:underline"
+              >
+                Open File →
+              </a>
+            )}
+          </div>
+          {report.application.coverLetter && (
+            <div className="bg-[#FAF8F5] border border-[#E8E4DD] rounded-lg p-3">
+              <p className="text-[11px] font-medium text-[#6B6B6B] uppercase tracking-wide mb-1">Cover Letter</p>
+              <p className="text-xs text-[#1C1C1C] leading-relaxed whitespace-pre-line">{report.application.coverLetter}</p>
+            </div>
+          )}
+          {report.application.resumeText && (
+            <div>
+              <p className="text-[11px] font-medium text-[#6B6B6B] uppercase tracking-wide mb-1">Extracted Resume Text</p>
+              <pre className="text-xs text-[#6B6B6B] bg-[#FAF8F5] border border-[#E8E4DD] rounded-lg p-3 max-h-64 overflow-y-auto whitespace-pre-wrap font-sans leading-relaxed">
+                {report.application.resumeText}
+              </pre>
+            </div>
+          )}
         </div>
       )}
 
@@ -713,8 +754,11 @@ export default function CandidateProfilePage({ params }: { params: { id: string 
 
         {application.resumeUrl && (
           <a href={application.resumeUrl} target="_blank" rel="noreferrer"
-            className="mt-3 w-full flex items-center justify-center gap-2 bg-white border border-[#E8E4DD] text-[#6B6B6B] hover:text-[#1C1C1C] hover:border-[#C8C4BD] rounded-lg py-2 text-sm font-medium transition-colors cursor-pointer">
-            <Download className="w-4 h-4" strokeWidth={1.5} />Download Resume
+            className="mt-3 w-full flex items-center justify-center gap-2 bg-white border border-[#E8E4DD] text-[#6B6B6B] hover:text-[#1C1C1C] hover:border-[#C8C4BD] rounded-lg py-2 px-3 text-sm font-medium transition-colors cursor-pointer">
+            <Download className="w-4 h-4 flex-shrink-0" strokeWidth={1.5} />
+            <span className="truncate">
+              {application.resumeFilename ? `Resume (${application.resumeFilename})` : 'Download Resume'}
+            </span>
           </a>
         )}
       </div>

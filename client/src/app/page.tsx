@@ -7,6 +7,7 @@ import {
   ArrowRight, ChevronDown, Zap, Shield, Clock,
   BarChart3, Users, Brain, Menu, X, Bell,
 } from 'lucide-react'
+import { getToken, getUser, type AuthUser } from '@/lib/auth'
 
 // ─── Typewriter ────────────────────────────────────────────────────────────────
 
@@ -195,7 +196,14 @@ const NAV_ITEMS = [
 function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null)
+  const [authedUser, setAuthedUser] = useState<AuthUser | null>(null)
   const navRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    const token = getToken()
+    const user = getUser()
+    if (token && user) setAuthedUser(user)
+  }, [])
 
   function toggleDropdown(label: string) {
     setActiveDropdown(prev => prev === label ? null : label)
@@ -264,12 +272,23 @@ function Navbar() {
 
         {/* Right CTA */}
         <div className="hidden md:flex items-center gap-3 shrink-0">
-          <Link href="/login" className="text-sm text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors px-3 py-2">
-            Log in
-          </Link>
-          <Link href="/signup" className="text-sm px-4 py-2 bg-[#0F766E] text-white rounded-lg hover:bg-[#115E59] transition-colors font-medium shadow-sm">
-            Get started free
-          </Link>
+          {authedUser ? (
+            <Link
+              href={authedUser.role === 'candidate' ? '/candidate' : '/dashboard'}
+              className="text-sm px-4 py-2 bg-[#0F766E] text-white rounded-lg hover:bg-[#115E59] transition-colors font-medium shadow-sm inline-flex items-center gap-1.5"
+            >
+              Go to Dashboard <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          ) : (
+            <>
+              <Link href="/login" className="text-sm text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors px-3 py-2">
+                Log in
+              </Link>
+              <Link href="/signup" className="text-sm px-4 py-2 bg-[#0F766E] text-white rounded-lg hover:bg-[#115E59] transition-colors font-medium shadow-sm">
+                Get started free
+              </Link>
+            </>
+          )}
         </div>
 
         {/* Mobile hamburger */}
@@ -313,12 +332,23 @@ function Navbar() {
             </div>
           ))}
           <div className="pt-3 flex flex-col gap-2">
-            <Link href="/login" className="text-center text-sm py-2.5 border border-[#E8E4DD] rounded-lg text-[#1C1C1C] hover:bg-[#F5F3EF] transition-colors">
-              Log in
-            </Link>
-            <Link href="/signup" className="text-center text-sm py-2.5 bg-[#0F766E] text-white rounded-lg font-medium hover:bg-[#115E59] transition-colors">
-              Get started free
-            </Link>
+            {authedUser ? (
+              <Link
+                href={authedUser.role === 'candidate' ? '/candidate' : '/dashboard'}
+                className="text-center text-sm py-2.5 bg-[#0F766E] text-white rounded-lg font-medium hover:bg-[#115E59] transition-colors"
+              >
+                Go to Dashboard
+              </Link>
+            ) : (
+              <>
+                <Link href="/login" className="text-center text-sm py-2.5 border border-[#E8E4DD] rounded-lg text-[#1C1C1C] hover:bg-[#F5F3EF] transition-colors">
+                  Log in
+                </Link>
+                <Link href="/signup" className="text-center text-sm py-2.5 bg-[#0F766E] text-white rounded-lg font-medium hover:bg-[#115E59] transition-colors">
+                  Get started free
+                </Link>
+              </>
+            )}
           </div>
         </div>
       )}

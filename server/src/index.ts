@@ -1,6 +1,7 @@
 import { config } from 'dotenv'
 config({ path: '.env' })
 
+import path from 'path'
 import express, { Request, Response, NextFunction } from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
@@ -17,6 +18,7 @@ import applicationRoutes from './routes/applications'
 import assessmentRoutes from './routes/assessments'
 import interviewRoutes from './routes/interviews'
 import analyticsRoutes from './routes/analytics'
+import uploadRoutes from './routes/uploads'
 
 const app = express()
 const PORT = process.env.PORT || 3001
@@ -35,7 +37,11 @@ const limiter = rateLimit({
 })
 
 // Middleware
-app.use(helmet())
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+)
 app.use(
   cors({
     origin: CLIENT_URL,
@@ -46,6 +52,7 @@ app.use(
 )
 app.use(express.json({ limit: '10mb' }))
 app.use(express.urlencoded({ extended: true, limit: '10mb' }))
+app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')))
 app.use(morgan('dev'))
 app.use(limiter)
 
@@ -66,6 +73,7 @@ app.use('/api/applications', applicationRoutes)
 app.use('/api/assessments', assessmentRoutes)
 app.use('/api/interviews', interviewRoutes)
 app.use('/api/analytics', analyticsRoutes)
+app.use('/api/uploads', uploadRoutes)
 
 // 404 handler
 app.use((_req: Request, res: Response) => {

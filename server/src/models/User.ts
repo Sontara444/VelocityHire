@@ -33,6 +33,8 @@ export interface IUser {
   headline?: string
   skills?: string[]
   resumeUrl?: string
+  resumeText?: string
+  resumeFilename?: string
   bio?: string
   preferences?: IUserPreferences
   lastLogin?: Date
@@ -89,6 +91,13 @@ const userSchema = new Schema<UserDocument>(
       },
     ],
     resumeUrl: {
+      type: String,
+      trim: true,
+    },
+    resumeText: {
+      type: String,
+    },
+    resumeFilename: {
       type: String,
       trim: true,
     },

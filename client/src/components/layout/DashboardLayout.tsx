@@ -7,7 +7,7 @@ import {
   LayoutDashboard, Users, Briefcase, ClipboardCheck, Video, BarChart3,
   Settings, Zap, Bell, Search, ChevronDown, LogOut,
 } from 'lucide-react'
-import { getUser, clearAuth, type AuthUser } from '@/lib/auth'
+import { getUser, getToken, clearAuth, type AuthUser } from '@/lib/auth'
 import { apiFetch } from '@/lib/api'
 
 const NAV_ITEMS = [
@@ -33,6 +33,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const router   = useRouter()
   const [searchValue, setSearchValue] = useState('')
   const [user, setUser] = useState<AuthUser | null>(null)
+  const [authorized, setAuthorized] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
   const [recentApps, setRecentApps] = useState<Array<{
@@ -44,8 +45,20 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   }>>([])
 
   useEffect(() => {
-    setUser(getUser())
-  }, [])
+    const token = getToken()
+    const storedUser = getUser()
+    if (!token || !storedUser) {
+      clearAuth()
+      router.replace('/login')
+      return
+    }
+    if (storedUser.role === 'candidate') {
+      router.replace('/candidate')
+      return
+    }
+    setUser(storedUser)
+    setAuthorized(true)
+  }, [router])
 
   const handleToggleNotifications = () => {
     const next = !notifOpen
@@ -71,18 +84,26 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const displayName = user?.name ?? 'Recruiter'
   const displayInitials = user?.name ? initials(user.name) : 'R'
 
+  if (!authorized) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-[#FAF8F5]">
+        <div className="w-6 h-6 rounded-full border-2 border-[#0F766E]/30 border-t-[#0F766E] animate-spin" />
+      </div>
+    )
+  }
+
   return (
     <div className="flex h-screen overflow-hidden bg-[#FAF8F5]">
       {/* SIDEBAR */}
       <aside className="w-[220px] flex-shrink-0 bg-white border-r border-[#E8E4DD] flex flex-col">
         {/* Logo */}
         <div className="h-14 flex items-center px-5 border-b border-[#E8E4DD] flex-shrink-0">
-          <div className="flex items-center gap-2">
+          <Link href="/" className="flex items-center gap-2 hover:opacity-85 transition-opacity cursor-pointer">
             <div className="w-7 h-7 bg-[#0F766E] rounded-lg flex items-center justify-center flex-shrink-0">
               <Zap size={14} strokeWidth={1.5} className="text-white" />
             </div>
             <span className="text-sm font-semibold text-[#1C1C1C] tracking-tight">VelocityHire</span>
-          </div>
+          </Link>
         </div>
 
         {/* Navigation */}

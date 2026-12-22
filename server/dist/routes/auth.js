@@ -4,9 +4,11 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
+const mongoose_1 = __importDefault(require("mongoose"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const zod_1 = require("zod");
 const User_1 = require("../models/User");
+const Organization_1 = require("../models/Organization");
 const auth_1 = require("../middleware/auth");
 const errorHandler_1 = require("../middleware/errorHandler");
 const router = (0, express_1.Router)();
@@ -16,7 +18,22 @@ const registerSchema = zod_1.z.object({
     password: zod_1.z.string().min(8),
     role: zod_1.z.enum(['recruiter', 'candidate', 'admin']).default('candidate'),
     organizationId: zod_1.z.string().optional(),
+    companyName: zod_1.z.string().trim().min(2).optional(),
 });
+async function createWorkspaceOrg(userId, ownerName, email, companyName) {
+    const rawBase = (companyName || email.split('@')[1] || 'workspace')
+        .toLowerCase()
+        .replace(/[^a-z0-9.-]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'workspace';
+    const domain = `${rawBase}-${userId.toString().slice(-6)}`;
+    const org = await Organization_1.Organization.create({
+        name: companyName || `${ownerName.trim()}'s Workspace`,
+        domain,
+        plan: 'starter',
+        recruiterCount: 1,
+    });
+    return org._id;
+}
 const loginSchema = zod_1.z.object({
     email: zod_1.z.string().email(),
     password: zod_1.z.string().min(1),
@@ -32,17 +49,25 @@ router.post('/register', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     if (!parsed.success) {
         throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
     }
-    const { name, email, password, role, organizationId } = parsed.data;
+    const { name, email, password, role, organizationId, companyName } = parsed.data;
     const existing = await User_1.User.findOne({ email });
     if (existing) {
         throw new errorHandler_1.CustomError('Email already registered', 409);
     }
+    const userId = new mongoose_1.default.Types.ObjectId();
+    let resolvedOrgId = organizationId && mongoose_1.default.Types.ObjectId.isValid(organizationId)
+        ? new mongoose_1.default.Types.ObjectId(organizationId)
+        : undefined;
+    if (!resolvedOrgId && (role === 'recruiter' || role === 'admin')) {
+        resolvedOrgId = await createWorkspaceOrg(userId, name, email, companyName);
+    }
     const user = new User_1.User({
+        _id: userId,
         name,
         email,
         password,
         role,
-        organizationId: organizationId || undefined,
+        organizationId: resolvedOrgId,
     });
     await user.save();
     const token = signToken({
@@ -79,6 +104,9 @@ router.post('/login', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     }
     if (!user.isActive) {
         throw new errorHandler_1.CustomError('Account is deactivated', 403);
+    }
+    if ((user.role === 'recruiter' || user.role === 'admin') && !user.organizationId) {
+        user.organizationId = await createWorkspaceOrg(user._id, user.name, user.email);
     }
     user.lastLogin = new Date();
     await user.save();

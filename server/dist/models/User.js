@@ -83,6 +83,13 @@ const userSchema = new mongoose_1.Schema({
         type: String,
         trim: true,
     },
+    resumeText: {
+        type: String,
+    },
+    resumeFilename: {
+        type: String,
+        trim: true,
+    },
     bio: {
         type: String,
         trim: true,

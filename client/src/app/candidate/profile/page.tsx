@@ -4,9 +4,9 @@ import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import {
   User, Mail, Shield, Calendar, Edit3, Save, X,
-  CheckCircle, Briefcase, Clock,
+  CheckCircle, Briefcase, Clock, Upload, FileText, ExternalLink,
 } from 'lucide-react'
-import { apiFetch } from '@/lib/api'
+import { apiFetch, apiUpload } from '@/lib/api'
 import { getUser, saveAuth } from '@/lib/auth'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -20,6 +20,8 @@ interface ApiUser {
   headline?: string
   skills?: string[]
   resumeUrl?: string
+  resumeText?: string
+  resumeFilename?: string
   bio?: string
   lastLogin?: string
   isActive: boolean
@@ -67,6 +69,9 @@ export default function ProfilePage() {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [saved, setSaved] = useState(false)
+  const [uploadingResume, setUploadingResume] = useState(false)
+  const [uploadError, setUploadError] = useState('')
+  const [showParsedText, setShowParsedText] = useState(false)
 
   // Password form state
   const [currentPassword, setCurrentPassword] = useState('')
@@ -112,6 +117,39 @@ export default function ProfilePage() {
       setEditSkills((user.skills ?? []).join(', '))
       setEditResumeUrl(user.resumeUrl ?? '')
       setEditBio(user.bio ?? '')
+    }
+  }
+
+  const handleResumeUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setUploadingResume(true)
+    setUploadError('')
+    try {
+      const fd = new FormData()
+      fd.append('resume', file)
+      const res = await apiUpload<{
+        success: boolean
+        data: { resumeUrl: string; originalName: string; resumeText: string }
+      }>('/api/uploads/resume?saveToProfile=true', fd)
+      setUser(prev =>
+        prev
+          ? {
+              ...prev,
+              resumeUrl: res.data.resumeUrl,
+              resumeFilename: res.data.originalName,
+              resumeText: res.data.resumeText,
+            }
+          : prev
+      )
+      setEditResumeUrl(res.data.resumeUrl)
+      setSaved(true)
+      setTimeout(() => setSaved(false), 3000)
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Resume upload failed')
+    } finally {
+      setUploadingResume(false)
     }
   }
 
@@ -355,26 +393,72 @@ export default function ProfilePage() {
                   )}
                 </div>
 
-                {/* Resume URL */}
+                {/* Resume Upload & URL */}
                 <div>
                   <label className="block text-xs font-medium text-[#6B6B6B] uppercase tracking-wide mb-1.5">
-                    Resume / Portfolio URL
+                    Resume (PDF / TXT) &amp; Link
                   </label>
-                  {editing ? (
+                  <div className="bg-[#FAF8F5] border border-[#E8E4DD] rounded-xl p-3.5 space-y-2.5 mb-2">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText size={16} className="text-[#0F766E] flex-shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-[#1C1C1C] truncate">
+                            {user.resumeFilename || (user.resumeUrl ? 'Saved Resume Link' : 'No resume uploaded yet')}
+                          </p>
+                          {user.resumeText && (
+                            <p className="text-[11px] text-[#16A34A]">
+                              Parsed {user.resumeText.length.toLocaleString()} characters for AI screening
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <label className="inline-flex items-center gap-1.5 bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-medium px-3 py-1.5 rounded-lg cursor-pointer transition-colors">
+                        <Upload size={12} />
+                        {uploadingResume ? 'Uploading…' : 'Upload PDF'}
+                        <input
+                          type="file"
+                          accept=".pdf,.txt,application/pdf,text/plain"
+                          onChange={handleResumeUpload}
+                          disabled={uploadingResume}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+
+                    {uploadError && (
+                      <p className="text-xs text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-2.5 py-1.5">{uploadError}</p>
+                    )}
+
+                    {(user.resumeUrl || user.resumeText) && (
+                      <div className="flex items-center gap-3 text-xs pt-1">
+                        {user.resumeUrl && (
+                          <a href={user.resumeUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[#0F766E] hover:underline">
+                            <ExternalLink size={11} />View File
+                          </a>
+                        )}
+                        {user.resumeText && (
+                          <button type="button" onClick={() => setShowParsedText(p => !p)} className="text-[#6B6B6B] hover:text-[#1C1C1C] cursor-pointer underline">
+                            {showParsedText ? 'Hide parsed text' : 'Preview parsed text'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {showParsedText && user.resumeText && (
+                      <pre className="text-[11px] text-[#6B6B6B] bg-white border border-[#E8E4DD] rounded-lg p-3 max-h-40 overflow-y-auto whitespace-pre-wrap font-sans leading-relaxed">
+                        {user.resumeText}
+                      </pre>
+                    )}
+                  </div>
+
+                  {editing && (
                     <input
                       value={editResumeUrl}
                       onChange={e => setEditResumeUrl(e.target.value)}
-                      className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2.5 text-sm text-[#1C1C1C]"
-                      placeholder="https://drive.google.com/..."
+                      className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm text-[#1C1C1C]"
+                      placeholder="Or paste external resume / portfolio URL"
                     />
-                  ) : (
-                    <div className="bg-[#F5F3EF] rounded-lg px-3 py-2.5 text-sm text-[#1C1C1C] truncate">
-                      {user.resumeUrl ? (
-                        <a href={user.resumeUrl} target="_blank" rel="noreferrer" className="text-[#0F766E] hover:underline">
-                          {user.resumeUrl}
-                        </a>
-                      ) : <span className="text-[#9CA3AF]">No resume link saved</span>}
-                    </div>
                   )}
                 </div>
 
