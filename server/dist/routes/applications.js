@@ -7,6 +7,7 @@ const Job_1 = require("../models/Job");
 const User_1 = require("../models/User");
 const auth_1 = require("../middleware/auth");
 const errorHandler_1 = require("../middleware/errorHandler");
+const emailService_1 = require("../services/emailService");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware);
 const applySchema = zod_1.z.object({
@@ -35,7 +36,7 @@ router.post('/', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     if (existing) {
         throw new errorHandler_1.CustomError('You have already applied to this position', 409);
     }
-    const candidateUser = await User_1.User.findById(req.user.userId).select('resumeUrl resumeText resumeFilename');
+    const candidateUser = await User_1.User.findById(req.user.userId).select('name email resumeUrl resumeText resumeFilename');
     const finalResumeUrl = resumeUrl || candidateUser?.resumeUrl || undefined;
     const finalResumeText = resumeText !== undefined ? resumeText : candidateUser?.resumeText || undefined;
     const finalResumeFilename = resumeFilename || candidateUser?.resumeFilename || undefined;
@@ -60,6 +61,27 @@ router.post('/', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     await Job_1.Job.findByIdAndUpdate(job._id, { $inc: { applicantCount: 1 } });
     const populated = await Application_1.Application.findById(application._id)
         .populate('jobId', 'title department location type status');
+    await (0, emailService_1.notifyUser)({
+        userId: req.user.userId,
+        type: 'application',
+        title: `Application Submitted — ${job.title}`,
+        message: `Your application for ${job.title} has been received.`,
+        link: `/candidate/applications/${application._id}`,
+        emailTo: candidateUser?.email,
+    });
+    if (job.recruiterId) {
+        const rec = await User_1.User.findById(job.recruiterId).select('email preferences');
+        const wantsEmail = rec?.preferences?.notifications?.newApplication !== false;
+        await (0, emailService_1.notifyUser)({
+            userId: job.recruiterId,
+            type: 'application',
+            title: `New Applicant: ${candidateUser?.name || 'Candidate'}`,
+            message: `${candidateUser?.name || 'A candidate'} applied for ${job.title}.`,
+            link: `/dashboard/candidates/${application._id}`,
+            emailTo: rec?.email,
+            sendEmail: wantsEmail,
+        });
+    }
     res.status(201).json({ success: true, data: populated });
 }));
 // GET /api/applications/me — candidate sees their own applications

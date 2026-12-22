@@ -36,6 +36,8 @@ export interface IUser {
   resumeText?: string
   resumeFilename?: string
   bio?: string
+  resetPasswordToken?: string
+  resetPasswordExpires?: Date
   preferences?: IUserPreferences
   lastLogin?: Date
   isActive: boolean
@@ -105,6 +107,14 @@ const userSchema = new Schema<UserDocument>(
       type: String,
       trim: true,
     },
+    resetPasswordToken: {
+      type: String,
+      select: false,
+    },
+    resetPasswordExpires: {
+      type: Date,
+      select: false,
+    },
     preferences: {
       notifications: {
         newApplication: { type: Boolean, default: true },
@@ -165,6 +175,10 @@ userSchema.set('toJSON', {
   transform: (_doc: unknown, ret: any) => {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
     delete ret.password
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+    delete ret.resetPasswordToken
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+    delete ret.resetPasswordExpires
     // eslint-disable-next-line @typescript-eslint/no-unsafe-return
     return ret
   },

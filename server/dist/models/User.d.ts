@@ -33,6 +33,8 @@ export interface IUser {
     resumeText?: string;
     resumeFilename?: string;
     bio?: string;
+    resetPasswordToken?: string;
+    resetPasswordExpires?: Date;
     preferences?: IUserPreferences;
     lastLogin?: Date;
     isActive: boolean;

@@ -36,13 +36,16 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const [authorized, setAuthorized] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
-  const [recentApps, setRecentApps] = useState<Array<{
+  const [notifications, setNotifications] = useState<Array<{
     _id: string
-    candidateId: { name: string } | null
-    jobId: { title: string } | null
-    stage: string
+    type: string
+    title: string
+    message: string
+    link?: string
+    read: boolean
     createdAt: string
   }>>([])
+  const [unreadCount, setUnreadCount] = useState(0)
 
   useEffect(() => {
     const token = getToken()
@@ -60,14 +63,42 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     setAuthorized(true)
   }, [router])
 
+  useEffect(() => {
+    if (!authorized) return
+    apiFetch<{ success: boolean; data: typeof notifications; unreadCount: number }>('/api/notifications?limit=15')
+      .then(res => {
+        setNotifications(res.data)
+        setUnreadCount(res.unreadCount)
+      })
+      .catch(() => {})
+  }, [authorized])
+
   const handleToggleNotifications = () => {
     const next = !notifOpen
     setNotifOpen(next)
-    if (next && recentApps.length === 0) {
-      apiFetch<{ success: boolean; data: typeof recentApps }>('/api/candidates?limit=5&sort=-createdAt')
-        .then(r => setRecentApps(r.data))
+    if (next) {
+      apiFetch<{ success: boolean; data: typeof notifications; unreadCount: number }>('/api/notifications?limit=15')
+        .then(res => {
+          setNotifications(res.data)
+          setUnreadCount(res.unreadCount)
+        })
         .catch(() => {})
     }
+  }
+
+  const handleMarkNotificationRead = (id: string, wasRead: boolean) => {
+    setNotifOpen(false)
+    if (wasRead) return
+    setNotifications(prev => prev.map(n => (n._id === id ? { ...n, read: true } : n)))
+    setUnreadCount(prev => Math.max(0, prev - 1))
+    apiFetch(`/api/notifications/${id}/read`, { method: 'PATCH' }).catch(() => {})
+  }
+
+  const handleMarkAllRead = () => {
+    if (unreadCount === 0) return
+    setNotifications(prev => prev.map(n => ({ ...n, read: true })))
+    setUnreadCount(0)
+    apiFetch('/api/notifications/read-all', { method: 'PATCH' }).catch(() => {})
   }
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -193,27 +224,47 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
               aria-label="Notifications"
             >
               <Bell size={16} strokeWidth={1.5} />
+              {unreadCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#0F766E] text-white text-[10px] font-semibold flex items-center justify-center leading-none">
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
             </button>
             {notifOpen && (
-              <div className="absolute right-10 top-full mt-2 w-72 bg-white border border-[#E8E4DD] rounded-xl shadow-lg z-50 overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-[#E8E4DD] flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#1C1C1C]">Recent Pipeline Activity</span>
-                  <button onClick={() => setNotifOpen(false)} className="text-[11px] text-[#6B6B6B] hover:text-[#1C1C1C] cursor-pointer">Close</button>
+              <div className="absolute right-10 top-full mt-2 w-80 bg-white border border-[#E8E4DD] rounded-xl shadow-lg z-50 overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-[#E8E4DD] flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#1C1C1C]">
+                    Notifications{unreadCount > 0 ? ` (${unreadCount})` : ''}
+                  </span>
+                  <div className="flex items-center gap-2.5">
+                    {unreadCount > 0 && (
+                      <button
+                        onClick={handleMarkAllRead}
+                        className="text-[11px] font-medium text-[#0F766E] hover:underline cursor-pointer"
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                    <button onClick={() => setNotifOpen(false)} className="text-[11px] text-[#6B6B6B] hover:text-[#1C1C1C] cursor-pointer">Close</button>
+                  </div>
                 </div>
-                <div className="max-h-64 overflow-y-auto divide-y divide-[#F5F3EF]">
-                  {recentApps.length === 0 ? (
-                    <p className="px-4 py-6 text-xs text-[#9CA3AF] text-center">No recent activity</p>
-                  ) : recentApps.map(app => (
+                <div className="max-h-72 overflow-y-auto divide-y divide-[#F5F3EF]">
+                  {notifications.length === 0 ? (
+                    <p className="px-4 py-6 text-xs text-[#9CA3AF] text-center">No notifications yet</p>
+                  ) : notifications.map(n => (
                     <Link
-                      key={app._id}
-                      href={`/dashboard/candidates/${app._id}`}
-                      onClick={() => setNotifOpen(false)}
-                      className="block px-4 py-2.5 hover:bg-[#FAF8F5] transition-colors"
+                      key={n._id}
+                      href={n.link || '/dashboard'}
+                      onClick={() => handleMarkNotificationRead(n._id, n.read)}
+                      className={`block px-4 py-2.5 hover:bg-[#FAF8F5] transition-colors ${n.read ? 'bg-white' : 'bg-[#F0FDFA]/50'}`}
                     >
-                      <p className="text-xs text-[#1C1C1C] font-medium truncate">{app.candidateId?.name ?? 'Candidate'}</p>
-                      <p className="text-[11px] text-[#6B6B6B] truncate">
-                        {app.jobId?.title ?? 'Role'} · <span className="capitalize">{app.stage}</span>
-                      </p>
+                      <div className="flex items-start gap-2">
+                        {!n.read && <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#0F766E] shrink-0" />}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs text-[#1C1C1C] font-medium truncate">{n.title}</p>
+                          <p className="text-[11px] text-[#6B6B6B] line-clamp-2 mt-0.5">{n.message}</p>
+                        </div>
+                      </div>
                     </Link>
                   ))}
                 </div>

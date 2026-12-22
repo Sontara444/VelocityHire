@@ -6,7 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   ArrowLeft, MapPin, Clock, DollarSign, Users, CheckCircle,
   Eye, Brain, Edit3, PauseCircle, PlayCircle, XCircle,
-  Sparkles, X, ChevronRight,
+  Sparkles, X, ChevronRight, Award,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 
@@ -35,6 +35,19 @@ interface JobApplication {
   stage: string
   scores: { resume?: number; assessment?: number; interview?: number; overall?: number }
   createdAt: string
+}
+
+interface RankedItem {
+  rank: number
+  applicationId: string
+  candidateId: string
+  candidateName: string
+  candidateEmail: string
+  stage: string
+  fitScore: number
+  reasoning: string
+  strengths: string[]
+  concerns: string[]
 }
 
 const STATUS_STYLE: Record<string, string> = {
@@ -72,6 +85,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const [stageFilter, setStageFilter] = useState('all')
   const [actionBusy, setActionBusy] = useState(false)
   const [screeningMsg, setScreeningMsg] = useState('')
+  const [ranking, setRanking] = useState(false)
+  const [rankedList, setRankedList] = useState<RankedItem[] | null>(null)
   const [editOpen, setEditOpen] = useState(false)
   const [editForm, setEditForm] = useState({
     title: '',
@@ -159,6 +174,24 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
       setScreeningMsg(e instanceof Error ? e.message : 'Failed to run AI screening')
     } finally {
       setActionBusy(false)
+    }
+  }
+
+  const handleRankCandidates = async () => {
+    if (!job || ranking) return
+    setRanking(true)
+    setScreeningMsg('')
+    try {
+      const res = await apiFetch<{ success: boolean; data: RankedItem[] }>('/api/candidates/rank', {
+        method: 'POST',
+        body: JSON.stringify({ jobId: job._id }),
+      })
+      setRankedList(res.data)
+      await loadData()
+    } catch (e) {
+      setScreeningMsg(e instanceof Error ? e.message : 'Failed to rank candidates')
+    } finally {
+      setRanking(false)
     }
   }
 
@@ -273,6 +306,10 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
               className="flex items-center gap-1.5 bg-[#0F766E] hover:bg-[#115E59] text-white px-3 py-2 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50">
               <Brain size={13} strokeWidth={1.5} />Run AI Screen
             </button>
+            <button onClick={handleRankCandidates} disabled={ranking}
+              className="flex items-center gap-1.5 border border-[#0F766E] text-[#0F766E] bg-[#F0FDFA] hover:bg-[#CCFBF1] px-3 py-2 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50">
+              <Award size={13} strokeWidth={1.5} />{ranking ? 'Ranking…' : 'Rank Candidates'}
+            </button>
           </div>
         </div>
 
@@ -282,6 +319,56 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           </div>
         )}
       </div>
+
+      {/* AI Ranked Leaderboard */}
+      {rankedList && (
+        <div className="bg-white border border-[#E8E4DD] rounded-xl shadow-sm p-5 mb-6">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2">
+              <Award size={16} className="text-[#0F766E]" />
+              <h2 className="text-sm font-semibold text-[#1C1C1C]">AI Candidate Leaderboard ({rankedList.length})</h2>
+            </div>
+            <button onClick={() => setRankedList(null)} className="text-xs text-[#6B6B6B] hover:text-[#1C1C1C] cursor-pointer">
+              Dismiss
+            </button>
+          </div>
+          {rankedList.length === 0 ? (
+            <p className="text-xs text-[#6B6B6B]">No active applicants to rank for this job yet.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {rankedList.map(item => (
+                <Link
+                  key={item.applicationId}
+                  href={`/dashboard/candidates/${item.applicationId}`}
+                  className="flex items-start justify-between gap-4 border border-[#E8E4DD] rounded-xl p-3.5 hover:border-[#0F766E]/40 hover:bg-[#FAF8F5] transition-colors"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-7 h-7 rounded-lg bg-[#0F766E] text-white text-xs font-bold flex items-center justify-center flex-shrink-0">
+                      #{item.rank}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#1C1C1C]">{item.candidateName}</p>
+                      <p className="text-xs text-[#6B6B6B] mt-0.5">{item.reasoning}</p>
+                      {item.strengths.length > 0 && (
+                        <p className="text-[11px] text-[#16A34A] mt-1">Strengths: {item.strengths.join(' · ')}</p>
+                      )}
+                      {item.concerns.length > 0 && (
+                        <p className="text-[11px] text-[#D97706] mt-0.5">Note: {item.concerns.join(' · ')}</p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <span className="text-xs font-semibold bg-[#F0FDFA] text-[#0F766E] border border-[#99F6E4] px-2.5 py-1 rounded-full">
+                      Fit: {item.fitScore}/100
+                    </span>
+                    <ChevronRight size={14} className="text-[#9CA3AF]" />
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">

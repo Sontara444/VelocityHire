@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express'
+import crypto from 'crypto'
 import mongoose from 'mongoose'
 import jwt from 'jsonwebtoken'
 import { z } from 'zod'
@@ -6,6 +7,7 @@ import { User } from '../models/User'
 import { Organization } from '../models/Organization'
 import { authMiddleware } from '../middleware/auth'
 import { asyncWrapper, CustomError } from '../middleware/errorHandler'
+import { sendPasswordResetEmail } from '../services/emailService'
 
 const router = Router()
 
@@ -224,6 +226,15 @@ const changePasswordSchema = z.object({
   newPassword: z.string().min(8, 'New password must be at least 8 characters'),
 })
 
+const forgotPasswordSchema = z.object({
+  email: z.string().email(),
+})
+
+const resetPasswordSchema = z.object({
+  token: z.string().min(10),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters'),
+})
+
 // PUT /api/auth/me
 router.put(
   '/me',
@@ -305,6 +316,70 @@ router.post(
     if (!user) throw new CustomError('User not found', 404)
 
     res.json({ success: true, message: 'Account deactivated' })
+  })
+)
+
+// POST /api/auth/forgot-password
+router.post(
+  '/forgot-password',
+  asyncWrapper(async (req: Request, res: Response) => {
+    const parsed = forgotPasswordSchema.safeParse(req.body)
+    if (!parsed.success) {
+      throw new CustomError(parsed.error.errors[0].message, 400)
+    }
+
+    const user = await User.findOne({ email: parsed.data.email.toLowerCase().trim() })
+    if (!user || !user.isActive) {
+      return res.json({
+        success: true,
+        message: 'If an account with that email exists, a password reset link has been sent.',
+      })
+    }
+
+    const rawToken = crypto.randomBytes(32).toString('hex')
+    const hashedToken = crypto.createHash('sha256').update(rawToken).digest('hex')
+
+    user.resetPasswordToken = hashedToken
+    user.resetPasswordExpires = new Date(Date.now() + 30 * 60 * 1000)
+    await user.save()
+
+    const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000'
+    const resetUrl = `${clientUrl}/reset-password?token=${rawToken}`
+    const emailSent = await sendPasswordResetEmail(user.email, user.name, resetUrl)
+
+    res.json({
+      success: true,
+      message: 'If an account with that email exists, a password reset link has been sent.',
+      ...(process.env.NODE_ENV !== 'production' && !emailSent ? { devResetUrl: resetUrl } : {}),
+    })
+  })
+)
+
+// POST /api/auth/reset-password
+router.post(
+  '/reset-password',
+  asyncWrapper(async (req: Request, res: Response) => {
+    const parsed = resetPasswordSchema.safeParse(req.body)
+    if (!parsed.success) {
+      throw new CustomError(parsed.error.errors[0].message, 400)
+    }
+
+    const hashedToken = crypto.createHash('sha256').update(parsed.data.token).digest('hex')
+    const user = await User.findOne({
+      resetPasswordToken: hashedToken,
+      resetPasswordExpires: { $gt: new Date() },
+    }).select('+password +resetPasswordToken +resetPasswordExpires')
+
+    if (!user) {
+      throw new CustomError('Invalid or expired password reset token', 400)
+    }
+
+    user.password = parsed.data.newPassword
+    user.resetPasswordToken = undefined
+    user.resetPasswordExpires = undefined
+    await user.save()
+
+    res.json({ success: true, message: 'Password reset successfully. You can now sign in.' })
   })
 )
 

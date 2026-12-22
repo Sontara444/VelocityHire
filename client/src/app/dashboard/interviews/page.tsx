@@ -7,7 +7,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   Calendar, Clock, Video, CheckCircle, AlertCircle,
   Play, FileText, Plus, X, ChevronRight,
-  BarChart3, MessageSquare, Star, Shield,
+  BarChart3, MessageSquare, Star, Shield, Sparkles,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 
@@ -125,6 +125,7 @@ export default function InterviewsPage() {
   })
   const [revFeedback, setRevFeedback] = useState('')
   const [submittingReview, setSubmittingReview] = useState(false)
+  const [aiGradingId, setAiGradingId] = useState<string | null>(null)
 
   const loadData = useCallback(async () => {
     const [ivRes, candRes] = await Promise.allSettled([
@@ -247,6 +248,21 @@ export default function InterviewsPage() {
       confidence: iv.aiScores?.confidence ?? 83,
     })
     setRevFeedback(iv.feedback ?? '')
+  }
+
+  const handleAiGrade = async (iv: ApiInterview) => {
+    setAiGradingId(iv._id)
+    try {
+      const res = await apiFetch<{
+        success: boolean
+        data: { interview: ApiInterview; evaluation: { recommendation: string; scores: { overall: number } } }
+      }>(`/api/interviews/${iv._id}/ai-evaluate`, { method: 'POST' })
+      setNotice(`AI graded ${iv.candidateId?.name ?? 'interview'}: ${res.data.evaluation.scores.overall}/100 (${res.data.evaluation.recommendation})`)
+      if (reviewTarget?._id === iv._id) setReviewTarget(null)
+      await loadData()
+    } finally {
+      setAiGradingId(null)
+    }
   }
 
   const handleReviewSubmit = async () => {
@@ -575,6 +591,14 @@ export default function InterviewsPage() {
                           </div>
                         </div>
                         <div className="flex flex-col gap-2">
+                          <button
+                            onClick={() => handleAiGrade(iv)}
+                            disabled={aiGradingId === iv._id}
+                            className="flex items-center gap-1.5 bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E] hover:bg-[#CCFBF1] px-3 py-1.5 rounded-lg transition-colors cursor-pointer text-xs font-medium disabled:opacity-50"
+                          >
+                            <Sparkles size={13} strokeWidth={1.5} />
+                            {aiGradingId === iv._id ? 'Grading…' : 'AI Auto-Grade'}
+                          </button>
                           <button onClick={() => openReviewModal(iv)}
                             className="flex items-center gap-1.5 bg-[#0F766E] hover:bg-[#115E59] text-white px-3 py-1.5 rounded-lg transition-colors cursor-pointer text-xs font-medium">
                             <FileText size={13} strokeWidth={1.5} />Review Report
@@ -845,12 +869,21 @@ export default function InterviewsPage() {
                   placeholder="Enter interview evaluation notes..."
                   className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-xs resize-none" />
               </div>
-              <div className="flex justify-end gap-2">
-                <button onClick={() => setReviewTarget(null)} className="px-4 py-2 border border-[#E8E4DD] rounded-lg text-xs text-[#6B6B6B] cursor-pointer">Cancel</button>
-                <button onClick={handleReviewSubmit} disabled={submittingReview}
-                  className="px-4 py-2 bg-[#0F766E] text-white rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50">
-                  {submittingReview ? 'Saving…' : 'Submit Review'}
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  onClick={() => reviewTarget && handleAiGrade(reviewTarget)}
+                  disabled={aiGradingId === reviewTarget._id}
+                  className="flex items-center gap-1 text-xs font-medium text-[#0F766E] hover:underline cursor-pointer disabled:opacity-50"
+                >
+                  <Sparkles size={12} />{aiGradingId === reviewTarget._id ? 'AI Grading…' : 'AI Auto-Grade'}
                 </button>
+                <div className="flex gap-2">
+                  <button onClick={() => setReviewTarget(null)} className="px-4 py-2 border border-[#E8E4DD] rounded-lg text-xs text-[#6B6B6B] cursor-pointer">Cancel</button>
+                  <button onClick={handleReviewSubmit} disabled={submittingReview}
+                    className="px-4 py-2 bg-[#0F766E] text-white rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50">
+                    {submittingReview ? 'Saving…' : 'Submit Review'}
+                  </button>
+                </div>
               </div>
             </motion.div>
           </motion.div>

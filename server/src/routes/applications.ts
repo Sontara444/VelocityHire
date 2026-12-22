@@ -5,6 +5,7 @@ import { Job } from '../models/Job'
 import { User } from '../models/User'
 import { authMiddleware } from '../middleware/auth'
 import { asyncWrapper, CustomError } from '../middleware/errorHandler'
+import { notifyUser } from '../services/emailService'
 
 const router = Router()
 router.use(authMiddleware)
@@ -42,7 +43,7 @@ router.post(
       throw new CustomError('You have already applied to this position', 409)
     }
 
-    const candidateUser = await User.findById(req.user!.userId).select('resumeUrl resumeText resumeFilename')
+    const candidateUser = await User.findById(req.user!.userId).select('name email resumeUrl resumeText resumeFilename')
     const finalResumeUrl = resumeUrl || candidateUser?.resumeUrl || undefined
     const finalResumeText = resumeText !== undefined ? resumeText : candidateUser?.resumeText || undefined
     const finalResumeFilename = resumeFilename || candidateUser?.resumeFilename || undefined
@@ -70,6 +71,29 @@ router.post(
 
     const populated = await Application.findById(application._id)
       .populate('jobId', 'title department location type status')
+
+    await notifyUser({
+      userId: req.user!.userId,
+      type: 'application',
+      title: `Application Submitted — ${job.title}`,
+      message: `Your application for ${job.title} has been received.`,
+      link: `/candidate/applications/${application._id}`,
+      emailTo: candidateUser?.email,
+    })
+
+    if (job.recruiterId) {
+      const rec = await User.findById(job.recruiterId).select('email preferences')
+      const wantsEmail = rec?.preferences?.notifications?.newApplication !== false
+      await notifyUser({
+        userId: job.recruiterId,
+        type: 'application',
+        title: `New Applicant: ${candidateUser?.name || 'Candidate'}`,
+        message: `${candidateUser?.name || 'A candidate'} applied for ${job.title}.`,
+        link: `/dashboard/candidates/${application._id}`,
+        emailTo: rec?.email,
+        sendEmail: wantsEmail,
+      })
+    }
 
     res.status(201).json({ success: true, data: populated })
   })

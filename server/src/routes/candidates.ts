@@ -6,8 +6,9 @@ import { Interview } from '../models/Interview'
 import { Job } from '../models/Job'
 import { authMiddleware, requireRole } from '../middleware/auth'
 import { asyncWrapper, CustomError } from '../middleware/errorHandler'
-import { analyzeResume, hasConfiguredKey } from '../services/aiService'
+import { analyzeResume, rankCandidates, hasConfiguredKey } from '../services/aiService'
 import { resolveOrgId } from '../utils/organization'
+import { notifyUser } from '../services/emailService'
 
 const router = Router()
 
@@ -36,6 +37,10 @@ const noteSchema = z.object({
 const aiScreenSchema = z.object({
   applicationIds: z.array(z.string()).optional(),
   jobId: z.string().optional(),
+})
+
+const rankSchema = z.object({
+  jobId: z.string().min(1),
 })
 
 function buildFallbackScreenResult(
@@ -217,6 +222,142 @@ router.post(
   })
 )
 
+// POST /api/candidates/rank — rank all active applicants for a job
+router.post(
+  '/rank',
+  asyncWrapper(async (req: Request, res: Response) => {
+    const parsed = rankSchema.safeParse(req.body)
+    if (!parsed.success) {
+      throw new CustomError(parsed.error.errors[0].message, 400)
+    }
+
+    const organizationId = await resolveOrgId(req.user!)
+    if (!organizationId) {
+      return res.json({ success: true, data: [] })
+    }
+
+    const job = await Job.findOne({ _id: parsed.data.jobId, organizationId })
+    if (!job) {
+      throw new CustomError('Job not found', 404)
+    }
+
+    const apps = await Application.find({
+      jobId: job._id,
+      organizationId,
+      stage: { $ne: 'rejected' },
+    }).populate('candidateId', 'name email')
+
+    if (apps.length === 0) {
+      return res.json({ success: true, data: [] })
+    }
+
+    const jobSkills = job.skills ?? []
+    const fallbackRanked = apps
+      .map((app) => {
+        const cand = app.candidateId as unknown as { _id: string; name: string; email: string } | null
+        const text = `${app.resumeText || ''} ${app.coverLetter || ''}`.toLowerCase()
+        const matched = jobSkills.filter((s) => text.includes(s.toLowerCase()))
+        const scoreParts = [
+          app.scores?.resume,
+          app.scores?.assessment,
+          app.scores?.interview,
+          app.scores?.overall,
+        ].filter((n): n is number => typeof n === 'number' && n > 0)
+        const baseAvg =
+          scoreParts.length > 0
+            ? scoreParts.reduce((s, n) => s + n, 0) / scoreParts.length
+            : 58
+        const skillBoost =
+          jobSkills.length > 0 ? Math.round((matched.length / jobSkills.length) * 20) : 6
+        const stageBonus =
+          app.stage === 'shortlisted' || app.stage === 'hired'
+            ? 8
+            : app.stage === 'interview'
+              ? 5
+              : app.stage === 'assessment'
+                ? 2
+                : 0
+        const fitScore = Math.min(99, Math.max(40, Math.round(baseAvg + skillBoost * 0.4 + stageBonus)))
+
+        return {
+          candidateId: String(cand?._id ?? app.candidateId),
+          applicationId: String(app._id),
+          candidateName: cand?.name ?? 'Candidate',
+          candidateEmail: cand?.email ?? '',
+          stage: app.stage,
+          scores: app.scores ?? {},
+          fitScore,
+          reasoning:
+            scoreParts.length > 0
+              ? `Composite evaluation across ${scoreParts.length} pipeline stage(s)${matched.length > 0 ? ` and ${matched.length}/${jobSkills.length} required skills` : ''}.`
+              : `Evaluated from profile${matched.length > 0 ? ` with ${matched.length}/${jobSkills.length} matching skills` : ''}.`,
+          strengths:
+            app.aiAnalysis?.strengths && app.aiAnalysis.strengths.length > 0
+              ? app.aiAnalysis.strengths.slice(0, 3)
+              : matched.length > 0
+                ? [`Skills matched: ${matched.slice(0, 4).join(', ')}`]
+                : [`Active in ${app.stage} stage`],
+          concerns:
+            app.aiAnalysis?.weaknesses && app.aiAnalysis.weaknesses.length > 0
+              ? app.aiAnalysis.weaknesses.slice(0, 2)
+              : scoreParts.length === 0
+                ? ['Pending resume screening or assessment score']
+                : [],
+        }
+      })
+      .sort((a, b) => b.fitScore - a.fitScore)
+      .map((item, idx) => ({ ...item, rank: idx + 1 }))
+
+    let finalRanked = fallbackRanked
+
+    if (hasConfiguredKey('ANTHROPIC_API_KEY')) {
+      try {
+        const aiInputs = apps.map((app) => {
+          const cand = app.candidateId as unknown as { _id: string; name: string } | null
+          return {
+            candidateId: String(app._id),
+            name: cand?.name ?? 'Candidate',
+            resumeSummary: (app.resumeText || app.coverLetter || app.aiAnalysis?.recommendation || 'No summary').slice(0, 1200),
+            scores: app.scores,
+          }
+        })
+        const jobReqText = `${job.title}\n${job.description}\nSkills: ${jobSkills.join(', ')}\nRequirements: ${(job.requirements ?? []).join(', ')}`
+        const aiOut = await rankCandidates(aiInputs, jobReqText)
+        if (aiOut.length > 0) {
+          const byAppId = new Map(fallbackRanked.map((r) => [r.applicationId, r]))
+          finalRanked = aiOut
+            .map((r, i) => {
+              const base = byAppId.get(r.candidateId)
+              if (!base) return null
+              return {
+                ...base,
+                fitScore: r.fitScore,
+                rank: r.rank || i + 1,
+                reasoning: r.reasoning,
+                strengths: r.strengths.length > 0 ? r.strengths : base.strengths,
+                concerns: r.concerns,
+              }
+            })
+            .filter((x): x is NonNullable<typeof x> => x !== null)
+            .sort((a, b) => a.rank - b.rank)
+        }
+      } catch {
+        // Keep deterministic ranking fallback on AI error
+      }
+    }
+
+    await Promise.all(
+      finalRanked.map((r) =>
+        Application.findByIdAndUpdate(r.applicationId, {
+          $set: { 'aiAnalysis.fitScore': r.fitScore },
+        })
+      )
+    )
+
+    res.json({ success: true, data: finalRanked })
+  })
+)
+
 // GET /api/candidates
 router.get(
   '/',
@@ -335,6 +476,19 @@ router.patch(
 
     if (!application) {
       throw new CustomError('Application not found', 404)
+    }
+
+    const cand = application.candidateId as unknown as { _id: string; name?: string; email?: string } | null
+    const job = application.jobId as unknown as { title?: string } | null
+    if (cand?._id) {
+      await notifyUser({
+        userId: cand._id,
+        type: 'stage',
+        title: `Application Update — ${job?.title || 'Role'}`,
+        message: `Your application status has been updated to "${stage}".`,
+        link: `/candidate/applications/${application._id}`,
+        emailTo: cand.email,
+      })
     }
 
     res.json({ success: true, data: application })

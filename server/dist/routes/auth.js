@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
+const crypto_1 = __importDefault(require("crypto"));
 const mongoose_1 = __importDefault(require("mongoose"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const zod_1 = require("zod");
@@ -11,6 +12,7 @@ const User_1 = require("../models/User");
 const Organization_1 = require("../models/Organization");
 const auth_1 = require("../middleware/auth");
 const errorHandler_1 = require("../middleware/errorHandler");
+const emailService_1 = require("../services/emailService");
 const router = (0, express_1.Router)();
 const registerSchema = zod_1.z.object({
     name: zod_1.z.string().min(2),
@@ -177,6 +179,13 @@ const changePasswordSchema = zod_1.z.object({
     currentPassword: zod_1.z.string().min(1),
     newPassword: zod_1.z.string().min(8, 'New password must be at least 8 characters'),
 });
+const forgotPasswordSchema = zod_1.z.object({
+    email: zod_1.z.string().email(),
+});
+const resetPasswordSchema = zod_1.z.object({
+    token: zod_1.z.string().min(10),
+    newPassword: zod_1.z.string().min(8, 'New password must be at least 8 characters'),
+});
 // PUT /api/auth/me
 router.put('/me', auth_1.authMiddleware, (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     const parsed = updateMeSchema.safeParse(req.body);
@@ -241,6 +250,53 @@ router.post('/deactivate', auth_1.authMiddleware, (0, errorHandler_1.asyncWrappe
     if (!user)
         throw new errorHandler_1.CustomError('User not found', 404);
     res.json({ success: true, message: 'Account deactivated' });
+}));
+// POST /api/auth/forgot-password
+router.post('/forgot-password', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
+    const parsed = forgotPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+        throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
+    }
+    const user = await User_1.User.findOne({ email: parsed.data.email.toLowerCase().trim() });
+    if (!user || !user.isActive) {
+        return res.json({
+            success: true,
+            message: 'If an account with that email exists, a password reset link has been sent.',
+        });
+    }
+    const rawToken = crypto_1.default.randomBytes(32).toString('hex');
+    const hashedToken = crypto_1.default.createHash('sha256').update(rawToken).digest('hex');
+    user.resetPasswordToken = hashedToken;
+    user.resetPasswordExpires = new Date(Date.now() + 30 * 60 * 1000);
+    await user.save();
+    const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
+    const resetUrl = `${clientUrl}/reset-password?token=${rawToken}`;
+    const emailSent = await (0, emailService_1.sendPasswordResetEmail)(user.email, user.name, resetUrl);
+    res.json({
+        success: true,
+        message: 'If an account with that email exists, a password reset link has been sent.',
+        ...(process.env.NODE_ENV !== 'production' && !emailSent ? { devResetUrl: resetUrl } : {}),
+    });
+}));
+// POST /api/auth/reset-password
+router.post('/reset-password', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
+    const parsed = resetPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+        throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
+    }
+    const hashedToken = crypto_1.default.createHash('sha256').update(parsed.data.token).digest('hex');
+    const user = await User_1.User.findOne({
+        resetPasswordToken: hashedToken,
+        resetPasswordExpires: { $gt: new Date() },
+    }).select('+password +resetPasswordToken +resetPasswordExpires');
+    if (!user) {
+        throw new errorHandler_1.CustomError('Invalid or expired password reset token', 400);
+    }
+    user.password = parsed.data.newPassword;
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpires = undefined;
+    await user.save();
+    res.json({ success: true, message: 'Password reset successfully. You can now sign in.' });
 }));
 // POST /api/auth/logout
 router.post('/logout', (_req, res) => {

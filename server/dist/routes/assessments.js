@@ -9,6 +9,7 @@ const auth_1 = require("../middleware/auth");
 const errorHandler_1 = require("../middleware/errorHandler");
 const aiService_1 = require("../services/aiService");
 const organization_1 = require("../utils/organization");
+const emailService_1 = require("../services/emailService");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware);
 const questionSchema = zod_1.z.object({
@@ -272,9 +273,20 @@ router.post('/:id/assign', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
                 changedBy: req.user.userId,
             },
         },
-    }, { new: true });
+    }, { new: true }).populate('candidateId', 'name email');
     if (!application) {
         throw new errorHandler_1.CustomError('Application not found', 404);
+    }
+    const cand = application.candidateId;
+    if (cand?._id) {
+        await (0, emailService_1.notifyUser)({
+            userId: cand._id,
+            type: 'assessment',
+            title: `Assessment Assigned — ${assessment.title}`,
+            message: `You have been invited to complete "${assessment.title}" (${assessment.timeLimit} min).`,
+            link: `/candidate/assessments/${assessment._id}?applicationId=${application._id}`,
+            emailTo: cand.email,
+        });
     }
     res.json({
         success: true,

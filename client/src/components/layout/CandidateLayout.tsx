@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { Zap, Menu, X, Bell, ChevronDown, User, LogOut } from 'lucide-react'
 import { getUser, getToken, clearAuth, type AuthUser } from '@/lib/auth'
+import { apiFetch } from '@/lib/api'
 
 const NAV_LINKS = [
   { label: 'Dashboard',   href: '/candidate'              },
@@ -27,8 +28,19 @@ export default function CandidateLayout({ children }: CandidateLayoutProps) {
   const router   = useRouter()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [dropdownOpen, setDropdownOpen]     = useState(false)
+  const [notifOpen, setNotifOpen]           = useState(false)
   const [user, setUser] = useState<AuthUser | null>(null)
   const [authorized, setAuthorized] = useState(false)
+  const [notifications, setNotifications] = useState<Array<{
+    _id: string
+    type: string
+    title: string
+    message: string
+    link?: string
+    read: boolean
+    createdAt: string
+  }>>([])
+  const [unreadCount, setUnreadCount] = useState(0)
 
   useEffect(() => {
     const token = getToken()
@@ -45,6 +57,45 @@ export default function CandidateLayout({ children }: CandidateLayoutProps) {
     setUser(storedUser)
     setAuthorized(true)
   }, [router])
+
+  useEffect(() => {
+    if (!authorized) return
+    apiFetch<{ success: boolean; data: typeof notifications; unreadCount: number }>('/api/notifications?limit=15')
+      .then(res => {
+        setNotifications(res.data)
+        setUnreadCount(res.unreadCount)
+      })
+      .catch(() => {})
+  }, [authorized])
+
+  const handleToggleNotifications = () => {
+    const next = !notifOpen
+    setNotifOpen(next)
+    if (next) {
+      setDropdownOpen(false)
+      apiFetch<{ success: boolean; data: typeof notifications; unreadCount: number }>('/api/notifications?limit=15')
+        .then(res => {
+          setNotifications(res.data)
+          setUnreadCount(res.unreadCount)
+        })
+        .catch(() => {})
+    }
+  }
+
+  const handleMarkNotificationRead = (id: string, wasRead: boolean) => {
+    setNotifOpen(false)
+    if (wasRead) return
+    setNotifications(prev => prev.map(n => (n._id === id ? { ...n, read: true } : n)))
+    setUnreadCount(prev => Math.max(0, prev - 1))
+    apiFetch(`/api/notifications/${id}/read`, { method: 'PATCH' }).catch(() => {})
+  }
+
+  const handleMarkAllRead = () => {
+    if (unreadCount === 0) return
+    setNotifications(prev => prev.map(n => ({ ...n, read: true })))
+    setUnreadCount(0)
+    apiFetch('/api/notifications/read-all', { method: 'PATCH' }).catch(() => {})
+  }
 
   const handleSignOut = () => {
     clearAuth()
@@ -101,13 +152,64 @@ export default function CandidateLayout({ children }: CandidateLayoutProps) {
           </div>
 
           {/* Right controls */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 relative">
             <button
-              className="relative w-8 h-8 rounded-lg hover:bg-[#F5F3EF] items-center justify-center text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors duration-150 cursor-pointer hidden md:flex"
+              onClick={handleToggleNotifications}
+              className="relative w-8 h-8 rounded-lg hover:bg-[#F5F3EF] flex items-center justify-center text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors duration-150 cursor-pointer"
               aria-label="Notifications"
             >
               <Bell size={16} strokeWidth={1.5} />
+              {unreadCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#0F766E] text-white text-[10px] font-semibold flex items-center justify-center leading-none">
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
             </button>
+            {notifOpen && (
+              <div className="absolute right-10 top-full mt-2 w-80 bg-white border border-[#E8E4DD] rounded-xl shadow-lg z-50 overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-[#E8E4DD] flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#1C1C1C]">
+                    Notifications{unreadCount > 0 ? ` (${unreadCount})` : ''}
+                  </span>
+                  <div className="flex items-center gap-2.5">
+                    {unreadCount > 0 && (
+                      <button
+                        onClick={handleMarkAllRead}
+                        className="text-[11px] font-medium text-[#0F766E] hover:underline cursor-pointer"
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setNotifOpen(false)}
+                      className="text-[11px] text-[#6B6B6B] hover:text-[#1C1C1C] cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-72 overflow-y-auto divide-y divide-[#F5F3EF]">
+                  {notifications.length === 0 ? (
+                    <p className="px-4 py-6 text-xs text-[#9CA3AF] text-center">No notifications yet</p>
+                  ) : notifications.map(n => (
+                    <Link
+                      key={n._id}
+                      href={n.link || '/candidate'}
+                      onClick={() => handleMarkNotificationRead(n._id, n.read)}
+                      className={`block px-4 py-2.5 hover:bg-[#FAF8F5] transition-colors ${n.read ? 'bg-white' : 'bg-[#F0FDFA]/50'}`}
+                    >
+                      <div className="flex items-start gap-2">
+                        {!n.read && <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#0F766E] shrink-0" />}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs text-[#1C1C1C] font-medium truncate">{n.title}</p>
+                          <p className="text-[11px] text-[#6B6B6B] line-clamp-2 mt-0.5">{n.message}</p>
+                        </div>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Avatar + dropdown */}
             <div className="relative hidden md:block">

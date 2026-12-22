@@ -7,6 +7,7 @@ import { authMiddleware, requireRole } from '../middleware/auth'
 import { asyncWrapper, CustomError } from '../middleware/errorHandler'
 import { generateQuestions, hasConfiguredKey } from '../services/aiService'
 import { resolveOrgId } from '../utils/organization'
+import { notifyUser } from '../services/emailService'
 
 const router = Router()
 
@@ -358,10 +359,22 @@ router.post(
         },
       },
       { new: true }
-    )
+    ).populate('candidateId', 'name email')
 
     if (!application) {
       throw new CustomError('Application not found', 404)
+    }
+
+    const cand = application.candidateId as unknown as { _id: string; email?: string } | null
+    if (cand?._id) {
+      await notifyUser({
+        userId: cand._id,
+        type: 'assessment',
+        title: `Assessment Assigned — ${assessment.title}`,
+        message: `You have been invited to complete "${assessment.title}" (${assessment.timeLimit} min).`,
+        link: `/candidate/assessments/${assessment._id}?applicationId=${application._id}`,
+        emailTo: cand.email,
+      })
     }
 
     res.json({

@@ -1,0 +1,13 @@
+import mongoose from 'mongoose';
+import { NotificationType } from '../models/Notification';
+export declare function sendPasswordResetEmail(to: string, name: string, resetUrl: string): Promise<boolean>;
+export declare function notifyUser(params: {
+    userId: string | mongoose.Types.ObjectId;
+    type: NotificationType;
+    title: string;
+    message: string;
+    link?: string;
+    emailTo?: string;
+    sendEmail?: boolean;
+}): Promise<void>;
+//# sourceMappingURL=emailService.d.ts.map
