@@ -1,0 +1,134 @@
+import mongoose, { Document, Schema } from 'mongoose'
+
+export interface IApplication {
+  candidateId: mongoose.Types.ObjectId
+  jobId: mongoose.Types.ObjectId
+  organizationId: mongoose.Types.ObjectId
+  stage:
+    | 'applied'
+    | 'screened'
+    | 'assessment'
+    | 'interview'
+    | 'shortlisted'
+    | 'hired'
+    | 'rejected'
+  scores: {
+    resume?: number
+    assessment?: number
+    interview?: number
+    overall?: number
+  }
+  resumeUrl?: string
+  coverLetter?: string
+  source?: string
+  aiAnalysis?: {
+    recommendation: string
+    strengths: string[]
+    weaknesses: string[]
+    risks: string[]
+    fitScore: number
+  }
+  notes: Array<{
+    recruiterId: mongoose.Types.ObjectId
+    content: string
+    createdAt: Date
+  }>
+  stageHistory: Array<{
+    stage: string
+    changedAt: Date
+    changedBy: mongoose.Types.ObjectId
+  }>
+  createdAt: Date
+  updatedAt: Date
+}
+
+export interface ApplicationDocument extends IApplication, Document {}
+
+const applicationSchema = new Schema<ApplicationDocument>(
+  {
+    candidateId: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+    jobId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Job',
+      required: true,
+    },
+    organizationId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Organization',
+      required: true,
+    },
+    stage: {
+      type: String,
+      enum: [
+        'applied',
+        'screened',
+        'assessment',
+        'interview',
+        'shortlisted',
+        'hired',
+        'rejected',
+      ],
+      default: 'applied',
+    },
+    scores: {
+      resume: { type: Number },
+      assessment: { type: Number },
+      interview: { type: Number },
+      overall: { type: Number },
+    },
+    resumeUrl: {
+      type: String,
+    },
+    coverLetter: {
+      type: String,
+    },
+    source: {
+      type: String,
+      default: 'Direct Apply',
+    },
+    aiAnalysis: {
+      recommendation: { type: String },
+      strengths: [{ type: String }],
+      weaknesses: [{ type: String }],
+      risks: [{ type: String }],
+      fitScore: { type: Number },
+    },
+    notes: [
+      {
+        recruiterId: {
+          type: Schema.Types.ObjectId,
+          ref: 'User',
+          required: true,
+        },
+        content: { type: String, required: true },
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
+    stageHistory: [
+      {
+        stage: { type: String, required: true },
+        changedAt: { type: Date, default: Date.now },
+        changedBy: {
+          type: Schema.Types.ObjectId,
+          ref: 'User',
+          required: true,
+        },
+      },
+    ],
+  },
+  {
+    timestamps: true,
+  }
+)
+
+applicationSchema.index({ jobId: 1, stage: 1 })
+applicationSchema.index({ candidateId: 1, jobId: 1 }, { unique: true })
+
+export const Application = mongoose.model<ApplicationDocument>(
+  'Application',
+  applicationSchema
+)
