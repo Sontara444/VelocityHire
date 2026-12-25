@@ -192,7 +192,7 @@ export default function AnalyticsPage() {
           [
             {
               label: 'Avg Time-to-Hire',
-              value: overview?.avgTimeToHire ? `${overview.avgTimeToHire} days` : '—',
+              value: (overview?.hired ?? 0) > 0 ? (overview?.avgTimeToHire ? `${overview.avgTimeToHire} days` : '< 1 day') : '—',
               change: null, icon: Clock,
             },
             {

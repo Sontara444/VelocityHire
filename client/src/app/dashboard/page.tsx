@@ -12,6 +12,7 @@ import {
 import Link from 'next/link'
 import { apiFetch } from '@/lib/api'
 import { getUser } from '@/lib/auth'
+import { useAutoRefresh } from '@/lib/useAutoRefresh'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -171,6 +172,8 @@ export default function DashboardPage() {
     loadDashboard()
   }, [loadDashboard])
 
+  useAutoRefresh(loadDashboard)
+
   const handleRunAiScreen = async () => {
     setScreening(true)
     setScreenError('')
@@ -201,8 +204,10 @@ export default function DashboardPage() {
     { label: 'Hired',            value: overview?.hired           ?? 0, icon: CheckCircle, iconColor: 'text-[#16A34A]'  },
   ]
 
-  const total      = funnel.find(f => f.stage === 'Applied')?.count  ?? 0
-  const screenedN  = funnel.find(f => f.stage === 'Screened')?.count ?? 0
+  const total      = overview?.totalApplicants ?? 0
+  const screenedN  = funnel
+    .filter(f => ['Screened', 'Assessment', 'Interview', 'Shortlisted', 'Hired'].includes(f.stage))
+    .reduce((sum, f) => sum + f.count, 0)
   const hiredN     = overview?.hired ?? 0
   const screenRate = total > 0 ? ((screenedN / total) * 100).toFixed(1) : '0.0'
   const hireRate   = total > 0 ? ((hiredN    / total) * 100).toFixed(1) : '0.0'
@@ -309,13 +314,15 @@ export default function DashboardPage() {
               <span className="text-xs text-[#6B6B6B]">Hire Rate</span>
               <span className="text-xs font-semibold text-[#1C1C1C]">{hireRate}%</span>
             </div>
-            {overview?.avgTimeToHire ? (
+            {hiredN > 0 && (
               <div className="flex items-center gap-2">
                 <div className="w-2 h-2 rounded-full bg-[#D97706]" />
                 <span className="text-xs text-[#6B6B6B]">Avg. Time to Hire</span>
-                <span className="text-xs font-semibold text-[#1C1C1C]">{overview.avgTimeToHire}d</span>
+                <span className="text-xs font-semibold text-[#1C1C1C]">
+                  {overview?.avgTimeToHire ? `${overview.avgTimeToHire}d` : '< 1d'}
+                </span>
               </div>
-            ) : null}
+            )}
           </div>
         </motion.div>
 

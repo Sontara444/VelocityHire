@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   ArrowLeft, Briefcase, MapPin, Clock, CheckCircle,
@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { apiFetch } from '@/lib/api'
+import { useAutoRefresh } from '@/lib/useAutoRefresh'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -179,12 +180,18 @@ export default function CandidateApplicationDetail({ params }: { params: { id: s
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState<'overview' | 'job' | 'history'>('overview')
 
-  useEffect(() => {
+  const loadApplication = useCallback(() => {
     apiFetch<{ success: boolean; data: AppDetail }>(`/api/applications/${params.id}`)
       .then(r => setApp(r.data))
       .catch(() => {})
       .finally(() => setLoading(false))
   }, [params.id])
+
+  useEffect(() => {
+    loadApplication()
+  }, [loadApplication])
+
+  useAutoRefresh(loadApplication)
 
   if (loading) {
     return (
@@ -335,7 +342,7 @@ export default function CandidateApplicationDetail({ params }: { params: { id: s
                     </div>
                   )}
 
-                  {app.aiAnalysis && (
+                  {app.aiAnalysis && typeof app.aiAnalysis.fitScore === 'number' && (
                     <>
                       <div className="border-t border-[#F5F3EF] pt-5">
                         <h3 className="text-sm font-semibold text-[#1C1C1C] mb-2">AI Fit Score</h3>
@@ -352,7 +359,7 @@ export default function CandidateApplicationDetail({ params }: { params: { id: s
                         </div>
                       </div>
 
-                      {app.aiAnalysis.strengths.length > 0 && (
+                      {app.aiAnalysis.strengths?.length > 0 && (
                         <div>
                           <h3 className="text-sm font-semibold text-[#1C1C1C] mb-2.5">Your Strengths</h3>
                           <ul className="space-y-1.5">
@@ -367,7 +374,7 @@ export default function CandidateApplicationDetail({ params }: { params: { id: s
                     </>
                   )}
 
-                  {!hasScores && !app.aiAnalysis && (
+                  {!hasScores && !(app.aiAnalysis && typeof app.aiAnalysis.fitScore === 'number') && (
                     <div className="bg-[#F5F3EF] rounded-xl p-4 text-xs text-[#6B6B6B] leading-relaxed">
                       <p className="font-medium text-[#1C1C1C] mb-1">What happens next?</p>
                       Our team reviews applications in the order received. If you match the role requirements, you&apos;ll be moved to the assessment stage. You&apos;ll receive an email notification at each step.

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   ArrowLeft, Mail, Briefcase, Download,
@@ -15,6 +15,7 @@ import {
   ResponsiveContainer,
 } from 'recharts'
 import { apiFetch } from '@/lib/api'
+import { useAutoRefresh } from '@/lib/useAutoRefresh'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -153,18 +154,6 @@ function StageActions({ appId, currentStage, onStageChange }: {
           {STAGE_LABELS[nextStage] ?? `Move to ${nextStage}`}
         </button>
       )}
-      {nextStage === 'hired' && (
-        <button
-          onClick={() => changeStage('hired')}
-          disabled={!!loading}
-          className="w-full bg-[#16A34A] text-white hover:bg-[#15803D] rounded-lg py-2 text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
-        >
-          {loading === 'hired'
-            ? <div className="w-4 h-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-            : <CheckCircle className="w-4 h-4" strokeWidth={1.5} />}
-          Mark as Hired
-        </button>
-      )}
       {currentStage === 'shortlisted' && (
         <button
           onClick={() => changeStage('hired')}
@@ -197,6 +186,7 @@ function StageActions({ appId, currentStage, onStageChange }: {
 
 function OverviewTab({ report }: { report: ApiReport }) {
   const ai = report.aiAnalysis
+  const hasAi = Boolean(ai && typeof ai.fitScore === 'number')
   const scores = report.scores
 
   const radarData = [
@@ -210,14 +200,16 @@ function OverviewTab({ report }: { report: ApiReport }) {
 
   return (
     <div className="space-y-4">
-      {ai ? (
+      {hasAi && ai ? (
         <div className={`border rounded-xl p-5 ${ai.fitScore >= 75 ? 'bg-[#F0FDFA] border-[#99F6E4]' : 'bg-[#FFFBEB] border-[#FDE68A]'}`}>
           <div className="flex items-start justify-between gap-4">
             <div>
               <p className={`text-sm font-medium mb-1 ${ai.fitScore >= 75 ? 'text-[#0F766E]' : 'text-[#D97706]'}`}>
                 AI Recommendation
               </p>
-              <p className="text-[#6B6B6B] text-xs leading-relaxed">{ai.recommendation}</p>
+              <p className="text-[#6B6B6B] text-xs leading-relaxed">
+                {ai.recommendation || 'AI evaluation score updated from screening/ranking.'}
+              </p>
             </div>
             <span className={`flex-shrink-0 text-xs font-semibold px-3 py-1.5 bg-white border rounded-full whitespace-nowrap ${ai.fitScore >= 75 ? 'border-[#99F6E4] text-[#0F766E]' : 'border-[#FDE68A] text-[#D97706]'}`}>
               AI Fit: {ai.fitScore}/100
@@ -226,11 +218,11 @@ function OverviewTab({ report }: { report: ApiReport }) {
         </div>
       ) : (
         <div className="bg-[#F5F3EF] border border-[#E8E4DD] rounded-xl p-4 text-sm text-[#6B6B6B]">
-          AI analysis not yet available for this candidate.
+          AI resume screening has not been run for this candidate yet.
         </div>
       )}
 
-      {ai && (ai.strengths.length > 0 || ai.weaknesses.length > 0) && (
+      {hasAi && ai && (ai.strengths?.length > 0 || ai.weaknesses?.length > 0) && (
         <div className="grid grid-cols-2 gap-4">
           {ai.strengths.length > 0 && (
             <div className="bg-white border border-[#E8E4DD] rounded-xl p-5 shadow-sm">
@@ -639,12 +631,18 @@ export default function CandidateProfilePage({ params }: { params: { id: string 
   const [loading, setLoading] = useState(true)
   const [stage, setStage] = useState('')
 
-  useEffect(() => {
+  const loadReport = useCallback(() => {
     apiFetch<{ success: boolean; data: ApiReport }>(`/api/candidates/${params.id}/report`)
       .then(r => { setReport(r.data); setStage(r.data.application.stage) })
       .catch(() => {})
       .finally(() => setLoading(false))
   }, [params.id])
+
+  useEffect(() => {
+    loadReport()
+  }, [loadReport])
+
+  useAutoRefresh(loadReport)
 
   if (loading) {
     return (

@@ -136,6 +136,7 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
   const [timeLeft, setTimeLeft] = useState(0)
   const [submitted, setSubmitted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState('')
   const [result, setResult] = useState<SubmitResult | null>(null)
 
   useEffect(() => {
@@ -151,6 +152,7 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
   const handleSubmit = useCallback(async () => {
     if (!data || submitting) return
     setSubmitting(true)
+    setSubmitError('')
     const formattedAnswers = data.questions.map(q => ({
       questionId: q.id,
       answer: answers[q.id] ?? -1,
@@ -169,7 +171,8 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
       )
       setResult(res.data)
       setSubmitted(true)
-    } catch {
+    } catch (e) {
+      setSubmitError(e instanceof Error ? e.message : 'Failed to submit assessment')
       setSubmitting(false)
     }
   }, [data, answers, assessmentId, applicationId, timeLeft, submitting])
@@ -230,10 +233,10 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
   const hasOptions = (question.options ?? []).length > 0
 
   return (
-    <div className="flex h-screen overflow-hidden bg-white">
+    <div className="flex flex-col h-[calc(100vh-3.5rem)] overflow-hidden bg-white">
 
       {/* ── TOP BAR ── */}
-      <div className="fixed top-0 left-0 right-0 h-14 bg-white border-b border-[#E8E4DD] flex items-center justify-between px-6 z-20">
+      <div className="h-14 flex-shrink-0 bg-white border-b border-[#E8E4DD] flex items-center justify-between px-6">
         <div className="flex items-center gap-3 min-w-0">
           <span className="text-sm font-medium text-[#1C1C1C] truncate">{data.title}</span>
           <span className="text-[#E8E4DD]">·</span>
@@ -263,7 +266,7 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
       </div>
 
       {/* ── MAIN BODY ── */}
-      <div className="flex flex-1 overflow-hidden mt-14">
+      <div className="flex flex-1 overflow-hidden">
 
         {/* ── LEFT PANEL — Question ── */}
         <div className="w-96 border-r border-[#E8E4DD] flex flex-col bg-white">
@@ -332,6 +335,11 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
                 <p className="text-xs text-[#16A34A] font-medium">Answer recorded</p>
               </div>
             )}
+            {submitError && (
+              <p className="mt-3 text-xs text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-3 py-2">
+                {submitError}
+              </p>
+            )}
           </div>
 
           <div className="p-5 border-t border-[#E8E4DD] flex items-center justify-between">
@@ -342,13 +350,23 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
             >
               <ChevronLeft className="w-4 h-4" strokeWidth={1.5} /> Previous
             </button>
-            <button
-              onClick={() => setCurrentQ(p => Math.min(total - 1, p + 1))}
-              disabled={currentQ === total - 1}
-              className="flex items-center gap-1.5 bg-[#0F766E] hover:bg-[#115E59] text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              Next <ChevronRight className="w-4 h-4" strokeWidth={1.5} />
-            </button>
+            {currentQ < total - 1 ? (
+              <button
+                onClick={() => setCurrentQ(p => Math.min(total - 1, p + 1))}
+                className="flex items-center gap-1.5 bg-[#0F766E] hover:bg-[#115E59] text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer"
+              >
+                Next <ChevronRight className="w-4 h-4" strokeWidth={1.5} />
+              </button>
+            ) : (
+              <button
+                onClick={handleSubmit}
+                disabled={submitting}
+                className="flex items-center gap-1.5 bg-[#16A34A] hover:bg-[#15803D] text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <CheckCircle className="w-4 h-4" strokeWidth={1.5} />
+                {submitting ? 'Submitting…' : 'Submit Assessment'}
+              </button>
+            )}
           </div>
         </div>
 

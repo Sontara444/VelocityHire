@@ -89,10 +89,10 @@ router.get('/funnel', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
         stage,
         count: counts[i],
     }));
-    const totalApplied = counts[0];
+    const totalApps = counts.reduce((sum, n) => sum + n, 0);
     const funnelWithRate = funnel.map((item) => ({
         ...item,
-        rate: totalApplied > 0 ? Math.round((item.count / totalApplied) * 100) : 0,
+        rate: totalApps > 0 ? Math.round((item.count / totalApps) * 100) : 0,
     }));
     res.json({ success: true, data: funnelWithRate });
 }));

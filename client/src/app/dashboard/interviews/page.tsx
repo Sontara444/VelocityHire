@@ -10,6 +10,7 @@ import {
   BarChart3, MessageSquare, Star, Shield, Sparkles,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
+import { useAutoRefresh } from '@/lib/useAutoRefresh'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -143,6 +144,8 @@ export default function InterviewsPage() {
   useEffect(() => {
     loadData()
   }, [loadData])
+
+  useAutoRefresh(loadData)
 
   const openSchedule = () => {
     setCandSearch('')

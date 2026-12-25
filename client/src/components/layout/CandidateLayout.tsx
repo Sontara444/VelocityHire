@@ -1,11 +1,12 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { Zap, Menu, X, Bell, ChevronDown, User, LogOut } from 'lucide-react'
 import { getUser, getToken, clearAuth, type AuthUser } from '@/lib/auth'
 import { apiFetch } from '@/lib/api'
+import { useAutoRefresh } from '@/lib/useAutoRefresh'
 
 const NAV_LINKS = [
   { label: 'Dashboard',   href: '/candidate'              },
@@ -58,27 +59,28 @@ export default function CandidateLayout({ children }: CandidateLayoutProps) {
     setAuthorized(true)
   }, [router])
 
-  useEffect(() => {
-    if (!authorized) return
+  const refreshNotifications = useCallback(() => {
     apiFetch<{ success: boolean; data: typeof notifications; unreadCount: number }>('/api/notifications?limit=15')
       .then(res => {
         setNotifications(res.data)
         setUnreadCount(res.unreadCount)
       })
       .catch(() => {})
-  }, [authorized])
+  }, [])
+
+  useEffect(() => {
+    if (!authorized) return
+    refreshNotifications()
+  }, [authorized, refreshNotifications])
+
+  useAutoRefresh(refreshNotifications, authorized, 20000)
 
   const handleToggleNotifications = () => {
     const next = !notifOpen
     setNotifOpen(next)
     if (next) {
       setDropdownOpen(false)
-      apiFetch<{ success: boolean; data: typeof notifications; unreadCount: number }>('/api/notifications?limit=15')
-        .then(res => {
-          setNotifications(res.data)
-          setUnreadCount(res.unreadCount)
-        })
-        .catch(() => {})
+      refreshNotifications()
     }
   }
 

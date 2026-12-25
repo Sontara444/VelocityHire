@@ -9,6 +9,7 @@ import {
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { apiFetch } from '@/lib/api'
+import { useAutoRefresh } from '@/lib/useAutoRefresh'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -227,6 +228,8 @@ function CandidatesContent() {
   useEffect(() => {
     loadData()
   }, [loadData])
+
+  useAutoRefresh(loadData)
 
   const handleStageUpdate = async (appId: string, nextStage: string) => {
     setActionBusy(true)

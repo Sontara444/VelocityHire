@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { motion } from 'framer-motion'
 import Link from 'next/link'
 import {
@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { getUser } from '@/lib/auth'
+import { useAutoRefresh } from '@/lib/useAutoRefresh'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -158,9 +159,7 @@ export default function CandidateDashboard() {
   const [profilePct, setProfilePct]     = useState(40)
   const [loading, setLoading]           = useState(true)
 
-  useEffect(() => {
-    const u = getUser()
-    setFirstName(u?.name?.split(' ')[0] ?? 'there')
+  const loadCandidateData = useCallback(() => {
     Promise.allSettled([
       apiFetch<{ success: boolean; data: ApplicationData[] }>('/api/applications/me'),
       apiFetch<{ success: boolean; data: { pending: Array<{ applicationId: string; assessmentId: string | null }> } }>('/api/assessments/me'),
@@ -201,6 +200,14 @@ export default function CandidateDashboard() {
       setLoading(false)
     })
   }, [])
+
+  useEffect(() => {
+    const u = getUser()
+    setFirstName(u?.name?.split(' ')[0] ?? 'there')
+    loadCandidateData()
+  }, [loadCandidateData])
+
+  useAutoRefresh(loadCandidateData)
 
   const statsItems = [
     { label: 'Applications',         value: applications.length,                                             icon: Briefcase },

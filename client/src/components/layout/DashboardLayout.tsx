@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { getUser, getToken, clearAuth, type AuthUser } from '@/lib/auth'
 import { apiFetch } from '@/lib/api'
+import { useAutoRefresh } from '@/lib/useAutoRefresh'
 
 const NAV_ITEMS = [
   { label: 'Overview',    href: '/dashboard',             icon: LayoutDashboard },
@@ -63,27 +64,26 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     setAuthorized(true)
   }, [router])
 
-  useEffect(() => {
-    if (!authorized) return
+  const refreshNotifications = useCallback(() => {
     apiFetch<{ success: boolean; data: typeof notifications; unreadCount: number }>('/api/notifications?limit=15')
       .then(res => {
         setNotifications(res.data)
         setUnreadCount(res.unreadCount)
       })
       .catch(() => {})
-  }, [authorized])
+  }, [])
+
+  useEffect(() => {
+    if (!authorized) return
+    refreshNotifications()
+  }, [authorized, refreshNotifications])
+
+  useAutoRefresh(refreshNotifications, authorized, 20000)
 
   const handleToggleNotifications = () => {
     const next = !notifOpen
     setNotifOpen(next)
-    if (next) {
-      apiFetch<{ success: boolean; data: typeof notifications; unreadCount: number }>('/api/notifications?limit=15')
-        .then(res => {
-          setNotifications(res.data)
-          setUnreadCount(res.unreadCount)
-        })
-        .catch(() => {})
-    }
+    if (next) refreshNotifications()
   }
 
   const handleMarkNotificationRead = (id: string, wasRead: boolean) => {
