@@ -7,7 +7,35 @@ import {
   CheckCircle, Shield, Volume2, Monitor, Wifi, Clock,
   Video, BookOpen, AlertCircle, Send,
 } from 'lucide-react'
-import { apiFetch } from '@/lib/api'
+import { apiFetch, apiUpload } from '@/lib/api'
+
+interface SpeechRecognitionAlt {
+  transcript: string
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean
+  0: SpeechRecognitionAlt
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number
+  results: ArrayLike<SpeechRecognitionResultLike>
+}
+
+interface SpeechRecognitionInstance {
+  continuous: boolean
+  interimResults: boolean
+  lang: string
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null
+  onerror: (() => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+  abort?: () => void
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionInstance
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -367,9 +395,17 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
   const [stream, setStream] = useState<MediaStream | null>(null)
   const [mediaError, setMediaError] = useState('')
   const [deviceStatus, setDeviceStatus] = useState({ checked: false, hasCamera: false, hasMic: false })
+  const [isRecording, setIsRecording] = useState(false)
+  const [isDictating, setIsDictating] = useState(false)
+  const [speechNotice, setSpeechNotice] = useState('')
 
   const activeVideoRef = useRef<HTMLVideoElement>(null)
   const transcriptRef = useRef<HTMLDivElement>(null)
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const recordedChunksRef = useRef<Blob[]>([])
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null)
+  const recSessionRef = useRef(0)
+  const voiceBaseRef = useRef('')
 
   const requestMedia = useCallback(async () => {
     setMediaError('')
@@ -412,9 +448,44 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
 
   useEffect(() => {
     return () => {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop()
+      }
+      recognitionRef.current?.stop()
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel()
+      }
       stream?.getTracks().forEach(t => t.stop())
     }
   }, [stream])
+
+  useEffect(() => {
+    if (step !== 1 || !stream || typeof MediaRecorder === 'undefined') return
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') return
+
+    const preferredMimes = [
+      'video/webm;codecs=vp8,opus',
+      'video/webm',
+      'audio/webm',
+    ]
+    const mimeType = preferredMimes.find(m => MediaRecorder.isTypeSupported(m)) ?? ''
+
+    try {
+      recordedChunksRef.current = []
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+      recorder.ondataavailable = (ev: BlobEvent) => {
+        if (ev.data && ev.data.size > 0) {
+          recordedChunksRef.current.push(ev.data)
+        }
+      }
+      recorder.onstop = () => setIsRecording(false)
+      recorder.start(2000)
+      recorderRef.current = recorder
+      setIsRecording(true)
+    } catch {
+      setIsRecording(false)
+    }
+  }, [step, stream])
 
   useEffect(() => {
     if (step === 1 && activeVideoRef.current && stream) {
@@ -501,16 +572,149 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
     return nextMap
   }
 
+  const stopDictation = useCallback(() => {
+    recSessionRef.current += 1
+    const rec = recognitionRef.current
+    recognitionRef.current = null
+    if (rec) {
+      rec.onresult = null
+      rec.onerror = null
+      rec.onend = null
+      try {
+        if (rec.abort) rec.abort()
+        else rec.stop()
+      } catch {
+        // Ignore already-stopped recognition instance
+      }
+    }
+    setIsDictating(false)
+  }, [])
+
+  const toggleDictation = () => {
+    setSpeechNotice('')
+    if (isDictating) {
+      stopDictation()
+      return
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+    const win = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor
+      webkitSpeechRecognition?: SpeechRecognitionCtor
+    }
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition
+    if (!SpeechRec) {
+      setSpeechNotice('Voice-to-text requires Chrome or Edge. You can type your answer below.')
+      return
+    }
+
+    const sessionId = ++recSessionRef.current
+    const rec = new SpeechRec()
+    rec.continuous = true
+    rec.interimResults = true
+    rec.lang = 'en-US'
+    voiceBaseRef.current = answerDraft.trim()
+
+    rec.onresult = (ev) => {
+      if (sessionId !== recSessionRef.current) return
+      let finalized = ''
+      let interim = ''
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const txt = ev.results[i][0]?.transcript ?? ''
+        if (ev.results[i].isFinal) finalized += `${txt} `
+        else interim += txt
+      }
+      if (finalized.trim()) {
+        voiceBaseRef.current = [voiceBaseRef.current, finalized.trim()].filter(Boolean).join(' ')
+      }
+      setAnswerDraft([voiceBaseRef.current, interim.trim()].filter(Boolean).join(' '))
+    }
+    rec.onerror = () => {
+      if (sessionId !== recSessionRef.current) return
+      setIsDictating(false)
+      recognitionRef.current = null
+    }
+    rec.onend = () => {
+      if (sessionId !== recSessionRef.current) return
+      setIsDictating(false)
+      recognitionRef.current = null
+    }
+
+    recognitionRef.current = rec
+    rec.start()
+    setIsDictating(true)
+  }
+
+  const speakQuestion = (text: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
+    if (isDictating) {
+      stopDictation()
+      setSpeechNotice('Voice input paused while reading the question. Click Speak when ready.')
+    }
+    window.speechSynthesis.cancel()
+    const utter = new SpeechSynthesisUtterance(text)
+    utter.rate = 1
+    window.speechSynthesis.speak(utter)
+  }
+
   const handleNextQuestion = () => {
+    stopDictation()
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+    setSpeechNotice('')
     const nextMap = saveCurrentAnswer()
     if (currentQuestion < questions.length - 1) {
       const nextQ = questions[currentQuestion + 1]
+      const nextDraft = nextMap[nextQ.id] ?? ''
+      voiceBaseRef.current = nextDraft
       setCurrentQuestion(currentQuestion + 1)
-      setAnswerDraft(nextMap[nextQ.id] ?? '')
+      setAnswerDraft(nextDraft)
+    }
+  }
+
+  const stopAndUploadRecording = async (): Promise<string | undefined> => {
+    const recorder = recorderRef.current
+    if (recorder && recorder.state !== 'inactive') {
+      await new Promise<void>(resolve => {
+        const timer = window.setTimeout(resolve, 1500)
+        const prevOnStop = recorder.onstop
+        recorder.onstop = (ev) => {
+          if (prevOnStop) prevOnStop.call(recorder, ev)
+          window.clearTimeout(timer)
+          resolve()
+        }
+        recorder.stop()
+      })
+    }
+
+    const chunks = recordedChunksRef.current
+    if (chunks.length === 0) return undefined
+
+    try {
+      const mimeType = recorder?.mimeType || 'video/webm'
+      const ext = mimeType.includes('mp4') ? 'mp4' : mimeType.includes('ogg') ? 'ogg' : 'webm'
+      const blob = new Blob(chunks, { type: mimeType })
+      if (blob.size === 0) return undefined
+
+      const fd = new FormData()
+      fd.append('recording', blob, `interview-${params.id}.${ext}`)
+      const up = await apiUpload<{ success: boolean; data: { recordingUrl: string } }>(
+        '/api/uploads/recording',
+        fd
+      )
+      return up.data.recordingUrl
+    } catch {
+      return undefined
     }
   }
 
   const handleFinishInterview = async () => {
+    stopDictation()
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
     setCompleting(true)
     setSubmitError('')
     const finalMap = saveCurrentAnswer()
@@ -532,8 +736,11 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
     const riskLevel: 'low' | 'medium' | 'high' =
       riskScore >= 50 ? 'high' : riskScore >= 25 ? 'medium' : 'low'
 
+    const recordingUrl = await stopAndUploadRecording()
+
     const events: ProctorEvent[] = [
       ...proctorEvents,
+      ...(recordingUrl ? [{ time: elapsed, event: 'Session recording saved', severity: 'low' as const }] : []),
       { time: elapsed, event: 'Interview completed', severity: 'low' },
     ]
 
@@ -545,6 +752,7 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
           body: JSON.stringify({
             duration: Math.max(1, Math.round(elapsed / 60)),
             answers: answeredEntries,
+            ...(recordingUrl ? { recordingUrl } : {}),
             aiScores: {
               communication: baseScore,
               technical: Math.max(50, baseScore - 2),
@@ -643,7 +851,7 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
     const q = questions[currentQuestion]
     const isLast = currentQuestion >= questions.length - 1
     return (
-      <div className="bg-[#0A0A0B] text-white h-screen flex flex-col overflow-hidden">
+      <div className="bg-[#0A0A0B] text-white h-[calc(100vh-3.5rem)] flex flex-col overflow-hidden">
         {/* TOP BAR */}
         <div className="h-12 bg-black/40 backdrop-blur-sm flex items-center justify-between px-5 flex-shrink-0">
           <div className="flex items-center gap-2">
@@ -657,8 +865,9 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
           </div>
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-1.5">
-              <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+              <div className={`w-2 h-2 rounded-full ${isRecording ? 'bg-red-500 animate-pulse' : 'bg-white/30'}`} />
               <span className="text-sm text-white font-mono">{formatTime(elapsed)}</span>
+              {isRecording && <span className="text-[10px] font-semibold text-red-400 uppercase tracking-wider">REC</span>}
             </div>
             <span className="flex items-center gap-1.5 bg-[#16A34A]/20 border border-[#16A34A]/30 text-[#16A34A] text-xs font-medium px-2.5 py-1 rounded-full">
               <div className="w-1.5 h-1.5 rounded-full bg-[#16A34A] animate-pulse" />
@@ -695,19 +904,47 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
 
             {/* Current question + response */}
             <div className="bg-black/30 rounded-2xl px-5 py-4 max-w-xl w-full space-y-3">
-              <div>
-                <p className="text-[#2DD4BF] text-xs font-medium mb-1">
-                  Question {currentQuestion + 1} of {interviewInfo.totalQuestions}
-                </p>
-                <p className="text-white font-medium leading-relaxed text-sm">{q.text}</p>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[#2DD4BF] text-xs font-medium mb-1">
+                    Question {currentQuestion + 1} of {interviewInfo.totalQuestions}
+                  </p>
+                  <p className="text-white font-medium leading-relaxed text-sm">{q.text}</p>
+                </div>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => speakQuestion(q.text)}
+                    title="Read question aloud"
+                    className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white/80 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleDictation}
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                      isDictating
+                        ? 'bg-[#DC2626] text-white animate-pulse'
+                        : 'bg-white/10 hover:bg-white/20 text-white/90'
+                    }`}
+                  >
+                    <Mic className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    {isDictating ? 'Listening…' : 'Speak'}
+                  </button>
+                </div>
               </div>
               <textarea
                 rows={3}
                 value={answerDraft}
-                onChange={e => setAnswerDraft(e.target.value)}
-                placeholder="Type your response here..."
+                onChange={e => {
+                  setAnswerDraft(e.target.value)
+                  if (!isDictating) voiceBaseRef.current = e.target.value
+                }}
+                placeholder="Type or click Speak to dictate your response..."
                 className="w-full bg-white/5 border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#0F766E] resize-none"
               />
+              {speechNotice && <p className="text-xs text-amber-300">{speechNotice}</p>}
               {submitError && <p className="text-xs text-red-400">{submitError}</p>}
             </div>
           </div>
