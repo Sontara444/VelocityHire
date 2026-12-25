@@ -16,6 +16,7 @@ import {
 } from 'recharts'
 import { apiFetch } from '@/lib/api'
 import { useAutoRefresh } from '@/lib/useAutoRefresh'
+import { formatPrefDate } from '@/lib/preferences'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -88,7 +89,7 @@ function nameInitials(name: string) {
   return name.split(' ').slice(0, 2).map(w => w[0]).join('').toUpperCase()
 }
 function fmtDate(d: string) {
-  return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  return formatPrefDate(d)
 }
 function scoreColor(s: number) {
   if (s >= 80) return '#16A34A'; if (s >= 60) return '#D97706'; return '#DC2626'

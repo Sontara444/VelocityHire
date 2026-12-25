@@ -1,14 +1,15 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   User, Mail, Shield, Bell, Globe, Lock,
   Save, CheckCircle, X, Building2, Clock,
-  Calendar, Palette, ChevronRight,
+  Calendar, Palette, ChevronRight, Users, Trash2,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { getUser, saveAuth, clearAuth } from '@/lib/auth'
+import { formatPrefDate, saveAppearancePrefs } from '@/lib/preferences'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -47,12 +48,35 @@ interface ApiUser {
   organizationId?: { _id: string; name: string } | null
 }
 
-type Tab = 'profile' | 'notifications' | 'appearance'
+interface ApiOrganization {
+  _id: string
+  name: string
+  domain: string
+  plan: string
+  settings?: {
+    aiEnabled: boolean
+    assessmentsEnabled: boolean
+    videoInterviewEnabled: boolean
+  }
+  recruiterCount?: number
+}
+
+interface TeamMember {
+  _id: string
+  name: string
+  email: string
+  role: 'recruiter' | 'admin'
+  isActive: boolean
+  lastLogin?: string
+  createdAt: string
+}
+
+type Tab = 'profile' | 'workspace' | 'notifications' | 'appearance'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function fmtDate(d: string): string {
-  return new Date(d).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+  return formatPrefDate(d)
 }
 
 function fmtRelative(d: string): string {
@@ -154,6 +178,40 @@ export default function SettingsPage() {
   const [prefSaving, setPrefSaving] = useState(false)
   const [prefSavedMsg, setPrefSavedMsg] = useState('')
 
+  // Workspace & Team state
+  const [org, setOrg] = useState<ApiOrganization | null>(null)
+  const [members, setMembers] = useState<TeamMember[]>([])
+  const [orgName, setOrgName] = useState('')
+  const [orgDomain, setOrgDomain] = useState('')
+  const [orgAiEnabled, setOrgAiEnabled] = useState(true)
+  const [orgAssessEnabled, setOrgAssessEnabled] = useState(true)
+  const [orgSaving, setOrgSaving] = useState(false)
+  const [orgMsg, setOrgMsg] = useState('')
+  const [orgError, setOrgError] = useState('')
+
+  const [inviteName, setInviteName] = useState('')
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteRole, setInviteRole] = useState<'recruiter' | 'admin'>('recruiter')
+  const [inviting, setInviting] = useState(false)
+  const [inviteError, setInviteError] = useState('')
+  const [inviteSuccess, setInviteSuccess] = useState('')
+  const [devInviteUrl, setDevInviteUrl] = useState('')
+  const [removingId, setRemovingId] = useState<string | null>(null)
+
+  const loadWorkspace = useCallback(() => {
+    apiFetch<{ success: boolean; data: { organization: ApiOrganization; members: TeamMember[] } }>('/api/organization')
+      .then(res => {
+        const o = res.data.organization
+        setOrg(o)
+        setMembers(res.data.members)
+        setOrgName(o.name)
+        setOrgDomain(o.domain)
+        setOrgAiEnabled(o.settings?.aiEnabled ?? true)
+        setOrgAssessEnabled(o.settings?.assessmentsEnabled ?? true)
+      })
+      .catch(() => {})
+  }, [])
+
   useEffect(() => {
     apiFetch<{ success: boolean; user: ApiUser }>('/api/auth/me')
       .then(r => {
@@ -166,10 +224,12 @@ export default function SettingsPage() {
         if (p?.appearance?.dateFormat) setDateFormat(p.appearance.dateFormat)
         if (p?.appearance?.timezone) setTimezone(p.appearance.timezone)
         if (p?.appearance?.language) setLanguage(p.appearance.language)
+        if (p?.appearance) saveAppearancePrefs(p.appearance)
       })
       .catch(() => {})
       .finally(() => setLoading(false))
-  }, [])
+    loadWorkspace()
+  }, [loadWorkspace])
 
   const handleSaveProfile = async () => {
     if (!editName.trim() || editName.trim().length < 2) {
@@ -243,6 +303,9 @@ export default function SettingsPage() {
         body: JSON.stringify({ preferences: payload }),
       })
       setUser(res.user)
+      if (scope === 'appearance') {
+        saveAppearancePrefs({ density, dateFormat, timezone, language })
+      }
       setPrefSavedMsg(scope === 'notifications' ? 'Notification preferences saved' : 'Appearance preferences saved')
       setTimeout(() => setPrefSavedMsg(''), 3000)
     } finally {
@@ -250,10 +313,92 @@ export default function SettingsPage() {
     }
   }
 
+  const handleSaveWorkspace = async () => {
+    setOrgError('')
+    setOrgMsg('')
+    if (orgName.trim().length < 2) {
+      setOrgError('Organization name must be at least 2 characters.')
+      return
+    }
+    setOrgSaving(true)
+    try {
+      const res = await apiFetch<{ success: boolean; data: ApiOrganization }>('/api/organization', {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: orgName.trim(),
+          domain: orgDomain.trim().toLowerCase(),
+          settings: {
+            aiEnabled: orgAiEnabled,
+            assessmentsEnabled: orgAssessEnabled,
+          },
+        }),
+      })
+      setOrg(res.data)
+      setUser(prev => prev ? { ...prev, organizationId: { _id: res.data._id, name: res.data.name } } : prev)
+      setOrgMsg('Workspace settings updated')
+      setTimeout(() => setOrgMsg(''), 3000)
+    } catch (e) {
+      setOrgError(e instanceof Error ? e.message : 'Failed to update workspace')
+    } finally {
+      setOrgSaving(false)
+    }
+  }
+
+  const handleInviteMember = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setInviteError('')
+    setInviteSuccess('')
+    setDevInviteUrl('')
+    if (inviteName.trim().length < 2 || !inviteEmail.trim()) {
+      setInviteError('Please enter teammate name and email.')
+      return
+    }
+    setInviting(true)
+    try {
+      const res = await apiFetch<{
+        success: boolean
+        data: { member: TeamMember; emailSent: boolean; devInviteUrl?: string }
+      }>('/api/organization/invite', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: inviteName.trim(),
+          email: inviteEmail.trim(),
+          role: inviteRole,
+        }),
+      })
+      setMembers(prev => [...prev, res.data.member])
+      setInviteName('')
+      setInviteEmail('')
+      setInviteSuccess(
+        res.data.emailSent
+          ? `Invitation email sent to ${res.data.member.email}`
+          : `${res.data.member.name} added to workspace`
+      )
+      if (res.data.devInviteUrl) setDevInviteUrl(res.data.devInviteUrl)
+    } catch (err) {
+      setInviteError(err instanceof Error ? err.message : 'Failed to invite teammate')
+    } finally {
+      setInviting(false)
+    }
+  }
+
+  const handleRemoveMember = async (id: string) => {
+    setRemovingId(id)
+    try {
+      await apiFetch(`/api/organization/members/${id}`, { method: 'DELETE' })
+      setMembers(prev => prev.filter(m => m._id !== id))
+    } catch {
+      // Non-fatal
+    } finally {
+      setRemovingId(null)
+    }
+  }
+
   const TABS: { key: Tab; label: string; icon: React.ElementType }[] = [
-    { key: 'profile',       label: 'Profile',       icon: User  },
-    { key: 'notifications', label: 'Notifications',  icon: Bell  },
-    { key: 'appearance',    label: 'Appearance',     icon: Palette },
+    { key: 'profile',       label: 'Profile',          icon: User  },
+    { key: 'workspace',     label: 'Workspace & Team', icon: Building2 },
+    { key: 'notifications', label: 'Notifications',    icon: Bell  },
+    { key: 'appearance',    label: 'Appearance',       icon: Palette },
   ]
 
   return (
@@ -480,6 +625,198 @@ export default function SettingsPage() {
                     </div>
                   )}
                 </div>
+              </Section>
+            </>
+          )}
+
+          {/* ── Workspace & Team tab ────────────────────────────────────────── */}
+          {tab === 'workspace' && (
+            <>
+              <Section title="Company Workspace" description="Update your organization name, domain, and AI modules">
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-[#6B6B6B] uppercase tracking-wide mb-1.5">
+                        Organization Name
+                      </label>
+                      <input
+                        value={orgName}
+                        onChange={e => setOrgName(e.target.value)}
+                        placeholder="Acme Recruiting"
+                        className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2.5 text-sm text-[#1C1C1C] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[#6B6B6B] uppercase tracking-wide mb-1.5">
+                        Workspace Domain
+                      </label>
+                      <input
+                        value={orgDomain}
+                        onChange={e => setOrgDomain(e.target.value)}
+                        placeholder="acme-inc"
+                        className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2.5 text-sm text-[#1C1C1C] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
+                      />
+                    </div>
+                  </div>
+
+                  {org && (
+                    <div className="flex items-center gap-3 text-xs text-[#6B6B6B] bg-[#FAF8F5] border border-[#E8E4DD] rounded-lg px-3.5 py-2.5">
+                      <span>Plan: <strong className="text-[#1C1C1C] capitalize">{org.plan}</strong></span>
+                      <span>·</span>
+                      <span>Active team members: <strong className="text-[#1C1C1C]">{members.length}</strong></span>
+                    </div>
+                  )}
+
+                  <div className="divide-y divide-[#F5F3EF] pt-1">
+                    <div className="flex items-center justify-between py-3">
+                      <div>
+                        <p className="text-sm font-medium text-[#1C1C1C]">AI Screening &amp; Ranking</p>
+                        <p className="text-xs text-[#6B6B6B]">Enable automated AI resume analysis and candidate ranking</p>
+                      </div>
+                      <Toggle checked={orgAiEnabled} onChange={setOrgAiEnabled} />
+                    </div>
+                    <div className="flex items-center justify-between py-3">
+                      <div>
+                        <p className="text-sm font-medium text-[#1C1C1C]">Skill Assessments</p>
+                        <p className="text-xs text-[#6B6B6B]">Allow recruiters to generate and assign assessments</p>
+                      </div>
+                      <Toggle checked={orgAssessEnabled} onChange={setOrgAssessEnabled} />
+                    </div>
+                  </div>
+
+                  {orgError && (
+                    <div className="flex items-center gap-2 bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] px-3 py-2 rounded-lg text-xs">
+                      <X size={13} />{orgError}
+                    </div>
+                  )}
+                  {orgMsg && (
+                    <div className="flex items-center gap-2 bg-[#F0FDF4] border border-[#BBF7D0] text-[#16A34A] px-3 py-2 rounded-lg text-xs">
+                      <CheckCircle size={13} />{orgMsg}
+                    </div>
+                  )}
+
+                  <button
+                    onClick={handleSaveWorkspace}
+                    disabled={orgSaving}
+                    className="flex items-center gap-2 bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer"
+                  >
+                    <Save size={14} strokeWidth={1.5} />
+                    {orgSaving ? 'Saving…' : 'Save Workspace'}
+                  </button>
+                </div>
+              </Section>
+
+              <Section title="Invite Team Member" description="Add a recruiter or admin to collaborate on the same jobs and candidates">
+                <form onSubmit={handleInviteMember} className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-[#6B6B6B] uppercase tracking-wide mb-1.5">Full Name</label>
+                      <input
+                        value={inviteName}
+                        onChange={e => setInviteName(e.target.value)}
+                        placeholder="Priya Sharma"
+                        className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm text-[#1C1C1C] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[#6B6B6B] uppercase tracking-wide mb-1.5">Work Email</label>
+                      <input
+                        type="email"
+                        value={inviteEmail}
+                        onChange={e => setInviteEmail(e.target.value)}
+                        placeholder="priya@company.com"
+                        className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm text-[#1C1C1C] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[#6B6B6B] uppercase tracking-wide mb-1.5">Role</label>
+                      <select
+                        value={inviteRole}
+                        onChange={e => setInviteRole(e.target.value as 'recruiter' | 'admin')}
+                        className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm text-[#1C1C1C] cursor-pointer"
+                      >
+                        <option value="recruiter">Recruiter</option>
+                        <option value="admin">Admin</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {inviteError && (
+                    <div className="flex items-center gap-2 bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] px-3 py-2 rounded-lg text-xs">
+                      <X size={13} />{inviteError}
+                    </div>
+                  )}
+                  {inviteSuccess && (
+                    <div className="bg-[#F0FDF4] border border-[#BBF7D0] rounded-lg p-3 space-y-1.5">
+                      <div className="flex items-center gap-2 text-xs text-[#16A34A] font-medium">
+                        <CheckCircle size={13} />{inviteSuccess}
+                      </div>
+                      {devInviteUrl && (
+                        <p className="text-[11px] text-[#6B6B6B] break-all">
+                          Invite link (no Resend key configured):{' '}
+                          <a href={devInviteUrl} target="_blank" rel="noreferrer" className="text-[#0F766E] font-medium hover:underline">
+                            {devInviteUrl}
+                          </a>
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={inviting}
+                    className="flex items-center gap-2 bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer"
+                  >
+                    <Users size={14} strokeWidth={1.5} />
+                    {inviting ? 'Inviting…' : 'Invite Member'}
+                  </button>
+                </form>
+              </Section>
+
+              <Section title={`Team Members (${members.length})`} description="People with access to this recruiting workspace">
+                {members.length === 0 ? (
+                  <p className="text-xs text-[#9CA3AF]">No team members found.</p>
+                ) : (
+                  <div className="divide-y divide-[#F5F3EF]">
+                    {members.map(m => {
+                      const isSelf = m._id === user?._id
+                      return (
+                        <div key={m._id} className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-8 h-8 rounded-full bg-[#0F766E] text-white text-xs font-semibold flex items-center justify-center flex-shrink-0">
+                              {nameInitials(m.name)}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <p className="text-sm font-medium text-[#1C1C1C] truncate">{m.name}</p>
+                                {isSelf && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F0FDFA] text-[#0F766E] font-medium">You</span>
+                                )}
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F5F3EF] text-[#6B6B6B] capitalize">{m.role}</span>
+                              </div>
+                              <p className="text-xs text-[#6B6B6B] truncate">{m.email}</p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3 flex-shrink-0">
+                            <span className="text-[11px] text-[#9CA3AF] hidden sm:inline">
+                              Joined {fmtDate(m.createdAt)}
+                            </span>
+                            {!isSelf && (
+                              <button
+                                onClick={() => handleRemoveMember(m._id)}
+                                disabled={removingId === m._id}
+                                className="flex items-center gap-1 text-xs text-[#DC2626] hover:bg-[#FEF2F2] border border-[#FECACA] px-2.5 py-1 rounded-lg cursor-pointer disabled:opacity-50"
+                              >
+                                <Trash2 size={12} />
+                                {removingId === m._id ? 'Removing…' : 'Remove'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
               </Section>
             </>
           )}

@@ -13,6 +13,7 @@ import Link from 'next/link'
 import { apiFetch } from '@/lib/api'
 import { getUser } from '@/lib/auth'
 import { useAutoRefresh } from '@/lib/useAutoRefresh'
+import { formatTodayBanner } from '@/lib/preferences'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -139,6 +140,9 @@ export default function DashboardPage() {
   const [screenError, setScreenError]     = useState('')
 
   const loadDashboard = useCallback(async () => {
+    const banner = formatTodayBanner()
+    setGreeting(banner.greeting)
+    setToday(banner.dateLabel)
     const [ov, fn, cands, activity, jbs] = await Promise.allSettled([
       apiFetch<{ success: boolean; data: Overview }>('/api/analytics/overview'),
       apiFetch<{ success: boolean; data: FunnelItem[] }>('/api/analytics/funnel'),
@@ -163,12 +167,6 @@ export default function DashboardPage() {
   useEffect(() => {
     const u = getUser()
     setFirstName(u?.name?.split(' ')[0] ?? 'there')
-    const now = new Date()
-    const hour = now.getHours()
-    setGreeting(hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening')
-    setToday(now.toLocaleDateString('en-US', {
-      weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
-    }))
     loadDashboard()
   }, [loadDashboard])
 

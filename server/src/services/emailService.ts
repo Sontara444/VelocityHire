@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 import { Notification, NotificationType } from '../models/Notification'
+import { User } from '../models/User'
 
 function hasResendKey(): boolean {
   const key = process.env.RESEND_API_KEY
@@ -41,6 +42,23 @@ export async function sendPasswordResetEmail(
   return sendViaResend(to, 'Reset your VelocityHire password', html)
 }
 
+export async function sendTeamInviteEmail(
+  to: string,
+  name: string,
+  orgName: string,
+  inviteUrl: string
+): Promise<boolean> {
+  const html = `
+    <div style="font-family:system-ui,sans-serif;max-width:520px;margin:auto;padding:24px;border:1px solid #E8E4DD;border-radius:12px;">
+      <h2 style="color:#0F766E;margin:0 0 12px;">You&apos;re invited to ${orgName} on VelocityHire</h2>
+      <p style="color:#1C1C1C;font-size:14px;line-height:1.6;">Hi ${name},</p>
+      <p style="color:#6B6B6B;font-size:14px;line-height:1.6;">You&apos;ve been invited to join <strong>${orgName}</strong> as a hiring team member. Set your password below to get started:</p>
+      <p style="margin:24px 0;"><a href="${inviteUrl}" style="background:#0F766E;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600;">Accept Invitation</a></p>
+    </div>
+  `
+  return sendViaResend(to, `Invitation to join ${orgName} on VelocityHire`, html)
+}
+
 export async function notifyUser(params: {
   userId: string | mongoose.Types.ObjectId
   type: NotificationType
@@ -51,9 +69,26 @@ export async function notifyUser(params: {
   sendEmail?: boolean
 }): Promise<void> {
   const { userId, type, title, message, link, emailTo, sendEmail = true } = params
-  let emailSent = false
 
-  if (sendEmail && emailTo) {
+  let allowEmail = sendEmail
+  let allowInApp = true
+  try {
+    const recipient = await User.findById(userId).select('preferences').lean()
+    const prefs = recipient?.preferences
+    if (prefs?.notifications) {
+      if (type === 'application' && prefs.notifications.newApplication === false) allowEmail = false
+      if (type === 'assessment' && prefs.notifications.assessmentComplete === false) allowEmail = false
+      if (type === 'interview' && prefs.notifications.interviewScheduled === false) allowEmail = false
+    }
+    if (prefs?.inAppNotifications) {
+      if (type === 'stage' && prefs.inAppNotifications.stageChange === false) allowInApp = false
+    }
+  } catch {
+    // Non-fatal fallback: keep default delivery flags
+  }
+
+  let emailSent = false
+  if (allowEmail && emailTo) {
     const html = `
       <div style="font-family:system-ui,sans-serif;max-width:520px;margin:auto;padding:24px;border:1px solid #E8E4DD;border-radius:12px;">
         <h2 style="color:#0F766E;margin:0 0 8px;">${title}</h2>
@@ -63,6 +98,8 @@ export async function notifyUser(params: {
     `
     emailSent = await sendViaResend(emailTo, title, html)
   }
+
+  if (!allowInApp) return
 
   try {
     await Notification.create({

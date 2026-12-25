@@ -22,6 +22,7 @@ const interviews_1 = __importDefault(require("./routes/interviews"));
 const analytics_1 = __importDefault(require("./routes/analytics"));
 const uploads_1 = __importDefault(require("./routes/uploads"));
 const notifications_1 = __importDefault(require("./routes/notifications"));
+const organizations_1 = __importDefault(require("./routes/organizations"));
 const app = (0, express_1.default)();
 const PORT = process.env.PORT || 3001;
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
@@ -69,6 +70,7 @@ app.use('/api/interviews', interviews_1.default);
 app.use('/api/analytics', analytics_1.default);
 app.use('/api/uploads', uploads_1.default);
 app.use('/api/notifications', notifications_1.default);
+app.use('/api/organization', organizations_1.default);
 // 404 handler
 app.use((_req, res) => {
     res.status(404).json({

@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { apiFetch } from '@/lib/api'
+import { formatPrefDate } from '@/lib/preferences'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -46,7 +47,7 @@ function fmtType(t: string): string {
 }
 
 function fmtDate(d: string): string {
-  return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  return formatPrefDate(d)
 }
 
 const DEPT_COLORS: Record<string, string> = {

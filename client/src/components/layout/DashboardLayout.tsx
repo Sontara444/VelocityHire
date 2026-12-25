@@ -10,6 +10,7 @@ import {
 import { getUser, getToken, clearAuth, type AuthUser } from '@/lib/auth'
 import { apiFetch } from '@/lib/api'
 import { useAutoRefresh } from '@/lib/useAutoRefresh'
+import { applyAppearanceToDom, loadAppearancePrefs, saveAppearancePrefs, type AppearancePrefs } from '@/lib/preferences'
 
 const NAV_ITEMS = [
   { label: 'Overview',    href: '/dashboard',             icon: LayoutDashboard },
@@ -62,7 +63,18 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     }
     setUser(storedUser)
     setAuthorized(true)
+    applyAppearanceToDom(loadAppearancePrefs())
   }, [router])
+
+  useEffect(() => {
+    if (!authorized) return
+    apiFetch<{ success: boolean; user?: { preferences?: { appearance?: AppearancePrefs } } }>('/api/auth/me')
+      .then(res => {
+        const appearance = res.user?.preferences?.appearance
+        if (appearance) saveAppearancePrefs(appearance)
+      })
+      .catch(() => {})
+  }, [authorized])
 
   const refreshNotifications = useCallback(() => {
     apiFetch<{ success: boolean; data: typeof notifications; unreadCount: number }>('/api/notifications?limit=15')
@@ -124,7 +136,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#FAF8F5]">
+    <div className="dashboard-shell flex h-screen overflow-hidden bg-[#FAF8F5]">
       {/* SIDEBAR */}
       <aside className="w-[220px] flex-shrink-0 bg-white border-r border-[#E8E4DD] flex flex-col">
         {/* Logo */}

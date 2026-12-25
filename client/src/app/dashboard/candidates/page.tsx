@@ -10,6 +10,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { apiFetch } from '@/lib/api'
 import { useAutoRefresh } from '@/lib/useAutoRefresh'
+import { formatPrefDate } from '@/lib/preferences'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -77,7 +78,7 @@ function initials(name: string): string {
 }
 
 function fmtDate(d: string): string {
-  return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return formatPrefDate(d, undefined, true)
 }
 
 function getStageConfig(id: string) {

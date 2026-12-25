@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { useAutoRefresh } from '@/lib/useAutoRefresh'
+import { formatPrefDate } from '@/lib/preferences'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -64,7 +65,7 @@ function fmtScheduled(dt: string): string {
 }
 
 function fmtDate(dt: string): string {
-  return new Date(dt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  return formatPrefDate(dt)
 }
 
 function isToday(dt: string): boolean { return new Date(dt).toDateString() === new Date().toDateString() }
