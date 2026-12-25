@@ -29,6 +29,8 @@ export interface IUser {
   name: string
   role: 'recruiter' | 'candidate' | 'admin'
   organizationId?: mongoose.Types.ObjectId
+  googleId?: string
+  authProvider?: 'local' | 'google'
   avatar?: string
   headline?: string
   skills?: string[]
@@ -78,6 +80,15 @@ const userSchema = new Schema<UserDocument>(
     organizationId: {
       type: Schema.Types.ObjectId,
       ref: 'Organization',
+    },
+    googleId: {
+      type: String,
+      trim: true,
+    },
+    authProvider: {
+      type: String,
+      enum: ['local', 'google'],
+      default: 'local',
     },
     avatar: {
       type: String,

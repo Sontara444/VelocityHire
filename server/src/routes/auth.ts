@@ -55,6 +55,36 @@ function signToken(payload: {
   return jwt.sign(payload, secret, { expiresIn } as jwt.SignOptions)
 }
 
+const googleExchangeStore = new Map<
+  string,
+  {
+    token: string
+    user: {
+      id: unknown
+      name: string
+      email: string
+      role: 'recruiter' | 'candidate' | 'admin'
+      organizationId?: string
+    }
+    expiresAt: number
+  }
+>()
+
+function getGoogleOAuthConfig() {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim()
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim()
+  const isConfigured =
+    Boolean(clientId && clientSecret) &&
+    clientId !== 'your-google-oauth-client-id' &&
+    clientSecret !== 'your-google-oauth-client-secret'
+  const serverPort = process.env.PORT || '3001'
+  const redirectUri =
+    process.env.GOOGLE_REDIRECT_URI?.trim() ||
+    `http://localhost:${serverPort}/api/auth/google/callback`
+  const clientUrl = process.env.CLIENT_URL?.trim() || 'http://localhost:3000'
+  return { clientId, clientSecret, isConfigured, redirectUri, clientUrl }
+}
+
 // POST /api/auth/register
 router.post(
   '/register',
@@ -130,6 +160,12 @@ router.post(
 
     const isMatch = await user.comparePassword(password)
     if (!isMatch) {
+      if (user.authProvider === 'google') {
+        throw new CustomError(
+          'This account uses Google Sign-In. Click "Continue with Google" or use Forgot password to set a password.',
+          401
+        )
+      }
       throw new CustomError('Invalid credentials', 401)
     }
 
@@ -424,5 +460,227 @@ router.post(
     res.json({ success: true, token: newToken })
   })
 )
+
+// GET /api/auth/google/status
+router.get('/google/status', (_req: Request, res: Response) => {
+  const { isConfigured, redirectUri } = getGoogleOAuthConfig()
+  res.json({ success: true, configured: isConfigured, redirectUri })
+})
+
+// GET /api/auth/google
+router.get('/google', (req: Request, res: Response) => {
+  const { clientId, isConfigured, redirectUri, clientUrl } = getGoogleOAuthConfig()
+  const fromPath = req.query.from === 'signup' ? '/signup' : '/login'
+
+  if (!isConfigured || !clientId) {
+    const msg = encodeURIComponent(
+      'Google Sign-In is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in server/.env.'
+    )
+    return res.redirect(`${clientUrl}${fromPath}?error=${msg}`)
+  }
+
+  const role = req.query.role === 'recruiter' ? 'recruiter' : 'candidate'
+  const companyName =
+    typeof req.query.companyName === 'string'
+      ? req.query.companyName.trim().slice(0, 80)
+      : ''
+
+  const secret = process.env.JWT_SECRET || 'default-secret'
+  const state = jwt.sign(
+    { role, companyName, fromPath, nonce: crypto.randomBytes(12).toString('hex') },
+    secret,
+    { expiresIn: '10m' }
+  )
+
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope: 'openid email profile',
+    prompt: 'select_account',
+    state,
+  })
+
+  res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`)
+})
+
+// GET /api/auth/google/callback
+router.get('/google/callback', async (req: Request, res: Response) => {
+  const { clientId, clientSecret, isConfigured, redirectUri, clientUrl } =
+    getGoogleOAuthConfig()
+  const code = typeof req.query.code === 'string' ? req.query.code : ''
+  const rawState = typeof req.query.state === 'string' ? req.query.state : ''
+  const oauthError = typeof req.query.error === 'string' ? req.query.error : ''
+
+  let fromPath: '/login' | '/signup' = '/login'
+  let role: 'recruiter' | 'candidate' = 'candidate'
+  let companyName = ''
+
+  if (rawState) {
+    try {
+      const secret = process.env.JWT_SECRET || 'default-secret'
+      const decoded = jwt.verify(rawState, secret) as {
+        role?: string
+        companyName?: string
+        fromPath?: string
+      }
+      if (decoded.fromPath === '/signup') fromPath = '/signup'
+      if (decoded.role === 'recruiter') role = 'recruiter'
+      if (decoded.companyName) companyName = decoded.companyName
+    } catch {
+      const msg = encodeURIComponent('Google sign-in session expired. Please try again.')
+      return res.redirect(`${clientUrl}/login?error=${msg}`)
+    }
+  } else {
+    const msg = encodeURIComponent('Invalid Google sign-in state.')
+    return res.redirect(`${clientUrl}/login?error=${msg}`)
+  }
+
+  if (oauthError || !code) {
+    const msg = encodeURIComponent(
+      oauthError === 'access_denied'
+        ? 'Google sign-in was cancelled.'
+        : 'Google sign-in failed. Please try again.'
+    )
+    return res.redirect(`${clientUrl}${fromPath}?error=${msg}`)
+  }
+
+  if (!isConfigured || !clientId || !clientSecret) {
+    const msg = encodeURIComponent('Google Sign-In is not configured on the server.')
+    return res.redirect(`${clientUrl}${fromPath}?error=${msg}`)
+  }
+
+  try {
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      }).toString(),
+    })
+
+    if (!tokenRes.ok) {
+      throw new Error('Failed to exchange Google authorization code')
+    }
+
+    const tokenJson = (await tokenRes.json()) as { access_token?: string }
+    if (!tokenJson.access_token) {
+      throw new Error('Missing Google access token')
+    }
+
+    const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+    })
+
+    if (!userInfoRes.ok) {
+      throw new Error('Failed to fetch Google user profile')
+    }
+
+    const profile = (await userInfoRes.json()) as {
+      sub?: string
+      email?: string
+      email_verified?: boolean
+      name?: string
+      picture?: string
+    }
+
+    if (!profile.email || !profile.email_verified) {
+      const msg = encodeURIComponent('Your Google email must be verified to sign in.')
+      return res.redirect(`${clientUrl}${fromPath}?error=${msg}`)
+    }
+
+    const normalizedEmail = profile.email.toLowerCase().trim()
+    let user = await User.findOne({ email: normalizedEmail })
+
+    if (!user) {
+      const userId = new mongoose.Types.ObjectId()
+      const displayName = profile.name?.trim() || normalizedEmail.split('@')[0]
+      let orgId: mongoose.Types.ObjectId | undefined
+      if (role === 'recruiter') {
+        orgId = await createWorkspaceOrg(
+          userId,
+          displayName,
+          normalizedEmail,
+          companyName || undefined
+        )
+      }
+      user = new User({
+        _id: userId,
+        email: normalizedEmail,
+        name: displayName,
+        password: crypto.randomBytes(32).toString('hex'),
+        role,
+        organizationId: orgId,
+        googleId: profile.sub,
+        authProvider: 'google',
+        avatar: profile.picture,
+        lastLogin: new Date(),
+      })
+      await user.save()
+    } else {
+      if (!user.isActive) {
+        const msg = encodeURIComponent('Account is deactivated.')
+        return res.redirect(`${clientUrl}${fromPath}?error=${msg}`)
+      }
+      if (!user.googleId && profile.sub) user.googleId = profile.sub
+      if (!user.avatar && profile.picture) user.avatar = profile.picture
+      if ((user.role === 'recruiter' || user.role === 'admin') && !user.organizationId) {
+        user.organizationId = await createWorkspaceOrg(
+          user._id as mongoose.Types.ObjectId,
+          user.name,
+          user.email
+        )
+      }
+      user.lastLogin = new Date()
+      await user.save()
+    }
+
+    const appToken = signToken({
+      userId: user._id.toString(),
+      role: user.role,
+      organizationId: user.organizationId?.toString() || '',
+    })
+
+    // Store a short-lived one-time code so the JWT is not exposed in redirect URLs
+    const exchangeCode = crypto.randomBytes(24).toString('hex')
+    const now = Date.now()
+    for (const [k, v] of googleExchangeStore.entries()) {
+      if (v.expiresAt <= now) googleExchangeStore.delete(k)
+    }
+    googleExchangeStore.set(exchangeCode, {
+      token: appToken,
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        organizationId: user.organizationId?.toString(),
+      },
+      expiresAt: now + 60 * 1000,
+    })
+
+    return res.redirect(`${clientUrl}/auth/google/callback?code=${exchangeCode}`)
+  } catch {
+    const msg = encodeURIComponent('Unable to sign in with Google. Please try again.')
+    return res.redirect(`${clientUrl}${fromPath}?error=${msg}`)
+  }
+})
+
+// POST /api/auth/google/exchange
+router.post('/google/exchange', (req: Request, res: Response) => {
+  const code = typeof req.body?.code === 'string' ? req.body.code : ''
+  const entry = code ? googleExchangeStore.get(code) : undefined
+  if (code) googleExchangeStore.delete(code)
+
+  if (!entry || entry.expiresAt <= Date.now()) {
+    throw new CustomError('Invalid or expired Google sign-in code', 400)
+  }
+
+  res.json({ success: true, token: entry.token, user: entry.user })
+})
 
 export default router

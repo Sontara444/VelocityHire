@@ -26,6 +26,8 @@ export interface IUser {
     name: string;
     role: 'recruiter' | 'candidate' | 'admin';
     organizationId?: mongoose.Types.ObjectId;
+    googleId?: string;
+    authProvider?: 'local' | 'google';
     avatar?: string;
     headline?: string;
     skills?: string[];

@@ -66,6 +66,15 @@ const userSchema = new mongoose_1.Schema({
         type: mongoose_1.Schema.Types.ObjectId,
         ref: 'Organization',
     },
+    googleId: {
+        type: String,
+        trim: true,
+    },
+    authProvider: {
+        type: String,
+        enum: ['local', 'google'],
+        default: 'local',
+    },
     avatar: {
         type: String,
     },
