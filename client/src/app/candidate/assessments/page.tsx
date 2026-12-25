@@ -18,9 +18,24 @@ interface PendingAssessment {
   type: string
   timeLimit: number
   passingScore: number
+  dueDate?: string
   company: string
   jobDepartment: string
   status: 'pending'
+}
+
+interface ExpiredAssessment {
+  _id: string
+  assessmentId: string | null
+  applicationId: string
+  title: string
+  type: string
+  timeLimit: number
+  passingScore: number
+  dueDate?: string
+  company: string
+  jobDepartment: string
+  status: 'expired'
 }
 
 interface CompletedAssessment {
@@ -38,9 +53,9 @@ interface CompletedAssessment {
   completedAt: string
 }
 
-type Assessment = PendingAssessment | CompletedAssessment
+type Assessment = PendingAssessment | CompletedAssessment | ExpiredAssessment
 
-type TabType = 'all' | 'pending' | 'completed'
+type TabType = 'all' | 'pending' | 'completed' | 'expired'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -87,6 +102,11 @@ function PendingCard({ a }: { a: PendingAssessment }) {
         <span className="inline-flex items-center gap-1 bg-[#F5F3EF] text-[#6B6B6B] text-xs px-2.5 py-1 rounded-full">
           <Clock className="w-3 h-3" strokeWidth={1.5} />{a.timeLimit} min
         </span>
+        {a.dueDate && (
+          <span className="bg-[#FFFBEB] text-[#D97706] text-xs px-2.5 py-1 rounded-full">
+            Due {fmtDate(a.dueDate)}
+          </span>
+        )}
       </div>
       <div className="bg-[#F5F3EF] h-1 rounded-full overflow-hidden mt-1">
         <div className="h-full w-0 bg-[#0F766E] rounded-full" />
@@ -95,6 +115,33 @@ function PendingCard({ a }: { a: PendingAssessment }) {
         className="w-full flex items-center justify-center gap-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-lg py-2.5 text-sm font-medium transition-colors duration-200 cursor-pointer">
         <Zap className="w-4 h-4" strokeWidth={1.5} />Start Assessment
       </Link>
+    </div>
+  )
+}
+
+function ExpiredCard({ a }: { a: ExpiredAssessment }) {
+  return (
+    <div className="bg-white border border-[#E8E4DD] rounded-xl p-5 shadow-sm flex flex-col gap-4 opacity-75">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <div className="w-7 h-7 rounded-full bg-[#F5F3EF] flex items-center justify-center text-[#6B6B6B] font-bold text-xs">
+            {compInitials(a.company)}
+          </div>
+          <span className="text-xs text-[#6B6B6B] truncate max-w-[140px]">{a.company}</span>
+        </div>
+        <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] flex-shrink-0">
+          Expired
+        </span>
+      </div>
+      <h3 className="text-base font-semibold text-[#1C1C1C] leading-snug">{a.title}</h3>
+      <div className="flex flex-wrap gap-2">
+        <span className="bg-[#F5F3EF] text-[#6B6B6B] text-xs px-2.5 py-1 rounded-full">
+          {a.dueDate ? `Closed ${fmtDate(a.dueDate)}` : 'Deadline passed'}
+        </span>
+      </div>
+      <div className="w-full flex items-center justify-center gap-2 bg-[#F5F3EF] text-[#9CA3AF] rounded-lg py-2.5 text-sm font-medium">
+        <Lock className="w-4 h-4" strokeWidth={1.5} />Submission Closed
+      </div>
     </div>
   )
 }
@@ -156,26 +203,36 @@ export default function AssessmentsPage() {
   const [activeTab, setActiveTab] = useState<TabType>('all')
   const [pending, setPending] = useState<PendingAssessment[]>([])
   const [completed, setCompleted] = useState<CompletedAssessment[]>([])
+  const [expired, setExpired] = useState<ExpiredAssessment[]>([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    apiFetch<{ success: boolean; data: { pending: PendingAssessment[]; completed: CompletedAssessment[] } }>('/api/assessments/me')
-      .then(r => { setPending(r.data.pending); setCompleted(r.data.completed) })
+    apiFetch<{
+      success: boolean
+      data: { pending: PendingAssessment[]; completed: CompletedAssessment[]; expired?: ExpiredAssessment[] }
+    }>('/api/assessments/me')
+      .then(r => {
+        setPending(r.data.pending)
+        setCompleted(r.data.completed)
+        setExpired(r.data.expired ?? [])
+      })
       .catch(() => {})
       .finally(() => setLoading(false))
   }, [])
 
-  const all: Assessment[] = [...pending, ...completed]
+  const all: Assessment[] = [...pending, ...completed, ...expired]
 
   const displayed: Assessment[] =
     activeTab === 'pending' ? pending :
     activeTab === 'completed' ? completed :
+    activeTab === 'expired' ? expired :
     all
 
   const tabs: { key: TabType; label: string; count: number }[] = [
     { key: 'all',       label: 'All',       count: all.length },
     { key: 'pending',   label: 'Pending',   count: pending.length },
     { key: 'completed', label: 'Completed', count: completed.length },
+    { key: 'expired',   label: 'Expired',   count: expired.length },
   ]
 
   return (
@@ -229,25 +286,10 @@ export default function AssessmentsPage() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {displayed.map(a => {
-            if (a.status === 'pending') return <PendingCard key={a._id} a={a as PendingAssessment} />
-            if (a.status === 'completed') return <CompletedCard key={a._id} a={a as CompletedAssessment} />
-            return null
+            if (a.status === 'pending') return <PendingCard key={`${a.applicationId}-${a._id}`} a={a as PendingAssessment} />
+            if (a.status === 'completed') return <CompletedCard key={`${a.applicationId}-${a._id}`} a={a as CompletedAssessment} />
+            return <ExpiredCard key={`${a.applicationId}-${a._id}`} a={a as ExpiredAssessment} />
           })}
-        </div>
-      )}
-
-      {/* Expired section (not in API — placeholder for assessments that expired) */}
-      {!loading && all.length === 0 && (
-        <div className="mt-8 bg-white border border-[#E8E4DD] rounded-xl p-5 shadow-sm relative overflow-hidden opacity-60">
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="bg-[#F5F3EF]/80 rounded-full p-3">
-              <Lock className="w-6 h-6 text-[#6B6B6B]" strokeWidth={1.5} />
-            </div>
-          </div>
-          <div className="flex items-center gap-2 mb-3">
-            <div className="w-7 h-7 rounded-full bg-[#F5F3EF] flex items-center justify-center text-[#6B6B6B] font-bold text-xs">—</div>
-            <span className="text-xs bg-[#F5F3EF] text-[#6B6B6B] px-2.5 py-1 rounded-full border border-[#E8E4DD]">No expired assessments</span>
-          </div>
         </div>
       )}
     </div>

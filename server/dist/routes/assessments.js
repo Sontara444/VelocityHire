@@ -28,8 +28,17 @@ const assessmentSchema = zod_1.z.object({
     jobId: zod_1.z.string().optional().nullable(),
     timeLimit: zod_1.z.number().min(1),
     passingScore: zod_1.z.number().min(0).max(100),
+    dueDate: zod_1.z.string().optional().nullable(),
     questions: zod_1.z.array(questionSchema).default([]),
 });
+function parseDueDateInput(raw) {
+    if (!raw || !raw.trim())
+        return undefined;
+    const s = raw.trim();
+    const iso = /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T23:59:59.999Z` : s;
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? undefined : d;
+}
 const submitSchema = zod_1.z.object({
     answers: zod_1.z.array(zod_1.z.object({
         questionId: zod_1.z.string(),
@@ -135,10 +144,12 @@ router.post('/', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler
         ...q,
         id: (0, uuid_1.v4)(),
     }));
-    const { jobId, ...restData } = parsed.data;
+    const { jobId, dueDate, ...restData } = parsed.data;
+    const parsedDueDate = parseDueDateInput(dueDate);
     const assessment = new Assessment_1.Assessment({
         ...restData,
         ...(jobId ? { jobId } : {}),
+        ...(parsedDueDate ? { dueDate: parsedDueDate } : {}),
         questions: questionsWithIds,
         organizationId,
     });
@@ -169,10 +180,13 @@ router.get('/me', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
         : [];
     const byId = new Map(assessments.map((a) => [String(a._id), a]));
     const byJobId = new Map(assessments.filter((a) => a.jobId).map((a) => [String(a.jobId), a]));
-    const pending = pendingApps.map((app) => {
+    const now = Date.now();
+    const mappedPending = pendingApps.map((app) => {
         const jid = String(app.jobId._id);
         const a = (app.assessmentId ? byId.get(String(app.assessmentId)) : undefined) ?? byJobId.get(jid);
         const job = app.jobId;
+        const dueDate = a?.dueDate ? new Date(a.dueDate) : undefined;
+        const isExpired = Boolean(dueDate && dueDate.getTime() < now);
         return {
             _id: String(a?._id ?? jid),
             assessmentId: a?._id ?? null,
@@ -181,11 +195,14 @@ router.get('/me', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
             type: a?.type ?? 'mcq',
             timeLimit: a?.timeLimit ?? 30,
             passingScore: a?.passingScore ?? 70,
+            dueDate: dueDate ? dueDate.toISOString() : undefined,
             company: job?.title ?? 'Position',
             jobDepartment: job?.department ?? '',
-            status: 'pending',
+            status: isExpired ? 'expired' : 'pending',
         };
     });
+    const pending = mappedPending.filter((p) => p.status === 'pending');
+    const expired = mappedPending.filter((p) => p.status === 'expired');
     const completed = completedApps.map((app) => {
         const jid = String(app.jobId._id);
         const a = (app.assessmentId ? byId.get(String(app.assessmentId)) : undefined) ?? byJobId.get(jid);
@@ -205,7 +222,7 @@ router.get('/me', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
             completedAt: app.updatedAt,
         };
     });
-    res.json({ success: true, data: { pending, completed } });
+    res.json({ success: true, data: { pending, completed, expired } });
 }));
 // GET /api/assessments/:id
 router.get('/:id', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
@@ -232,6 +249,17 @@ router.put('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandl
     if (parsed.data.jobId === '' || parsed.data.jobId === null) {
         delete updateData.jobId;
         unsetData.jobId = 1;
+    }
+    if (parsed.data.dueDate === '' || parsed.data.dueDate === null) {
+        delete updateData.dueDate;
+        unsetData.dueDate = 1;
+    }
+    else if (parsed.data.dueDate) {
+        const parsedDue = parseDueDateInput(parsed.data.dueDate);
+        if (parsedDue)
+            updateData.dueDate = parsedDue;
+        else
+            delete updateData.dueDate;
     }
     if (parsed.data.questions) {
         const mapped = parsed.data.questions.map((q) => ({
@@ -320,6 +348,9 @@ router.get('/:id/questions', (0, errorHandler_1.asyncWrapper)(async (req, res) =
         throw new errorHandler_1.CustomError('Assessment not found', 404);
     }
     if (req.user.role === 'candidate') {
+        if (assessment.dueDate && new Date(assessment.dueDate) < new Date()) {
+            throw new errorHandler_1.CustomError('This assessment has expired', 410);
+        }
         const ownershipOr = [{ assessmentId: assessment._id }];
         if (assessment.jobId)
             ownershipOr.push({ jobId: assessment.jobId });
@@ -376,6 +407,9 @@ router.post('/:id/submit', (0, errorHandler_1.asyncWrapper)(async (req, res) => 
         throw new errorHandler_1.CustomError('Assessment not found', 404);
     }
     if (req.user.role === 'candidate') {
+        if (assessment.dueDate && new Date(assessment.dueDate) < new Date()) {
+            throw new errorHandler_1.CustomError('This assessment has expired', 410);
+        }
         const ownershipOr = [{ assessmentId: assessment._id }];
         if (assessment.jobId)
             ownershipOr.push({ jobId: assessment.jobId });

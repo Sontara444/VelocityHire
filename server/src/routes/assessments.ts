@@ -30,8 +30,17 @@ const assessmentSchema = z.object({
   jobId: z.string().optional().nullable(),
   timeLimit: z.number().min(1),
   passingScore: z.number().min(0).max(100),
+  dueDate: z.string().optional().nullable(),
   questions: z.array(questionSchema).default([]),
 })
+
+function parseDueDateInput(raw?: string | null): Date | undefined {
+  if (!raw || !raw.trim()) return undefined
+  const s = raw.trim()
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T23:59:59.999Z` : s
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? undefined : d
+}
 
 const submitSchema = z.object({
   answers: z.array(
@@ -165,10 +174,12 @@ router.post(
       id: uuidv4(),
     }))
 
-    const { jobId, ...restData } = parsed.data
+    const { jobId, dueDate, ...restData } = parsed.data
+    const parsedDueDate = parseDueDateInput(dueDate)
     const assessment = new Assessment({
       ...restData,
       ...(jobId ? { jobId } : {}),
+      ...(parsedDueDate ? { dueDate: parsedDueDate } : {}),
       questions: questionsWithIds,
       organizationId,
     })
@@ -212,10 +223,13 @@ router.get(
       assessments.filter((a) => a.jobId).map((a) => [String(a.jobId), a])
     )
 
-    const pending = pendingApps.map((app) => {
+    const now = Date.now()
+    const mappedPending = pendingApps.map((app) => {
       const jid = String((app.jobId as unknown as { _id: unknown })._id)
       const a = (app.assessmentId ? byId.get(String(app.assessmentId)) : undefined) ?? byJobId.get(jid)
       const job = app.jobId as unknown as { _id: unknown; title: string; department: string } | null
+      const dueDate = a?.dueDate ? new Date(a.dueDate) : undefined
+      const isExpired = Boolean(dueDate && dueDate.getTime() < now)
       return {
         _id: String(a?._id ?? jid),
         assessmentId: a?._id ?? null,
@@ -224,11 +238,15 @@ router.get(
         type: a?.type ?? 'mcq',
         timeLimit: a?.timeLimit ?? 30,
         passingScore: a?.passingScore ?? 70,
+        dueDate: dueDate ? dueDate.toISOString() : undefined,
         company: job?.title ?? 'Position',
         jobDepartment: job?.department ?? '',
-        status: 'pending' as const,
+        status: isExpired ? ('expired' as const) : ('pending' as const),
       }
     })
+
+    const pending = mappedPending.filter((p) => p.status === 'pending')
+    const expired = mappedPending.filter((p) => p.status === 'expired')
 
     const completed = completedApps.map((app) => {
       const jid = String((app.jobId as unknown as { _id: unknown })._id)
@@ -250,7 +268,7 @@ router.get(
       }
     })
 
-    res.json({ success: true, data: { pending, completed } })
+    res.json({ success: true, data: { pending, completed, expired } })
   })
 )
 
@@ -289,6 +307,14 @@ router.put(
     if (parsed.data.jobId === '' || parsed.data.jobId === null) {
       delete updateData.jobId
       unsetData.jobId = 1
+    }
+    if (parsed.data.dueDate === '' || parsed.data.dueDate === null) {
+      delete updateData.dueDate
+      unsetData.dueDate = 1
+    } else if (parsed.data.dueDate) {
+      const parsedDue = parseDueDateInput(parsed.data.dueDate)
+      if (parsedDue) updateData.dueDate = parsedDue
+      else delete updateData.dueDate
     }
     if (parsed.data.questions) {
       const mapped = parsed.data.questions.map((q) => ({
@@ -417,6 +443,9 @@ router.get(
     }
 
     if (req.user!.role === 'candidate') {
+      if (assessment.dueDate && new Date(assessment.dueDate) < new Date()) {
+        throw new CustomError('This assessment has expired', 410)
+      }
       const ownershipOr: Record<string, unknown>[] = [{ assessmentId: assessment._id }]
       if (assessment.jobId) ownershipOr.push({ jobId: assessment.jobId })
       const hasApp = await Application.exists({
@@ -481,6 +510,9 @@ router.post(
     }
 
     if (req.user!.role === 'candidate') {
+      if (assessment.dueDate && new Date(assessment.dueDate) < new Date()) {
+        throw new CustomError('This assessment has expired', 410)
+      }
       const ownershipOr: Record<string, unknown>[] = [{ assessmentId: assessment._id }]
       if (assessment.jobId) ownershipOr.push({ jobId: assessment.jobId })
       const ownedApp = await Application.findOne({

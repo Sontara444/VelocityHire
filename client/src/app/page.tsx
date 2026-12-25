@@ -170,25 +170,27 @@ function GradientBlobs() {
 
 // ─── Navbar ────────────────────────────────────────────────────────────────────
 
+const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'
+
 const NAV_ITEMS = [
   { label: 'Features', href: '#features' },
   { label: 'Pricing',  href: '#pricing'  },
   {
     label: 'Company',
     items: [
-      { label: 'About us',  href: '#' },
-      { label: 'Careers',   href: '#' },
-      { label: 'Blog',      href: '#' },
-      { label: 'Press',     href: '#' },
+      { label: 'Why VelocityHire', href: '#benefits'        },
+      { label: 'Open Roles',       href: '/candidate/jobs'  },
+      { label: 'Testimonials',     href: '#testimonials'    },
+      { label: 'FAQ',              href: '#faq'             },
     ],
   },
   {
     label: 'Resources',
     items: [
-      { label: 'Documentation', href: '#' },
-      { label: 'Help Center',   href: '#' },
-      { label: 'API Reference', href: '#' },
-      { label: 'Changelog',     href: '#' },
+      { label: 'Features',       href: '#features' },
+      { label: 'Pricing',        href: '#pricing'  },
+      { label: 'Privacy Policy', href: '/privacy'  },
+      { label: 'Terms',          href: '/terms'    },
     ],
   },
 ]
@@ -527,7 +529,7 @@ function DashboardMockup() {
   )
 }
 
-function Hero() {
+function Hero({ onBookDemo }: { onBookDemo: () => void }) {
   const dashRef = useRef<HTMLDivElement>(null)
   const { scrollYProgress } = useScroll({
     target: dashRef,
@@ -567,12 +569,13 @@ function Hero() {
           >
             Try VelocityHire for free
           </Link>
-          <Link
-            href="#"
-            className="px-6 py-3 bg-white border border-[#E8E4DD] text-[#1C1C1C] font-medium rounded-xl hover:bg-[#F5F3EF] transition-colors shadow-sm"
+          <button
+            type="button"
+            onClick={onBookDemo}
+            className="px-6 py-3 bg-white border border-[#E8E4DD] text-[#1C1C1C] font-medium rounded-xl hover:bg-[#F5F3EF] transition-colors shadow-sm cursor-pointer"
           >
             Book a demo
-          </Link>
+          </button>
         </div>
 
         <div className="flex items-center justify-center gap-6 flex-wrap text-sm text-[#6B6B6B]">
@@ -600,7 +603,7 @@ function Hero() {
 
 function Benefits() {
   return (
-    <section className="py-28 px-6 bg-white text-center">
+    <section id="benefits" className="py-28 px-6 bg-white text-center">
       <h2 className="text-[clamp(2.5rem,6vw,4.5rem)] font-bold text-[#1C1C1C] leading-[1.08] tracking-tight mb-5">
         Save time<br />Stay competitive
       </h2>
@@ -831,7 +834,7 @@ function Testimonial() {
   const words = 'VelocityHire completely transformed our recruitment, candidate screening, and hiring workflows.'.split(' ')
 
   return (
-    <section ref={ref} className="relative py-28 px-6 overflow-hidden bg-[#FAF8F5]">
+    <section id="testimonials" ref={ref} className="relative py-28 px-6 overflow-hidden bg-[#FAF8F5]">
       <GradientBlobs />
       <div className="relative z-10 max-w-4xl mx-auto text-center">
         <p className="text-[clamp(1.5rem,4vw,3rem)] font-bold leading-tight mb-12">
@@ -1165,7 +1168,7 @@ function FAQ() {
   const [open, setOpen] = useState<number | null>(null)
 
   return (
-    <section className="py-28 px-6 bg-[#FAF8F5]">
+    <section id="faq" className="py-28 px-6 bg-[#FAF8F5]">
       <div className="max-w-5xl mx-auto grid md:grid-cols-[1fr_1.5fr] gap-16 items-start">
         <div>
           <p className="text-xs font-semibold text-[#6B6B6B] uppercase tracking-widest mb-4">FAQ</p>
@@ -1235,6 +1238,37 @@ function CTABanner() {
 // ─── Footer ────────────────────────────────────────────────────────────────────
 
 function Footer() {
+  const [subEmail, setSubEmail] = useState('')
+  const [subBusy, setSubBusy] = useState(false)
+  const [subMsg, setSubMsg] = useState('')
+  const [subErr, setSubErr] = useState('')
+
+  const handleSubscribe = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSubMsg('')
+    setSubErr('')
+    if (!subEmail.trim()) {
+      setSubErr('Please enter your email.')
+      return
+    }
+    setSubBusy(true)
+    try {
+      const res = await fetch(`${API}/api/public/newsletter`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: subEmail.trim() }),
+      })
+      const data = (await res.json()) as { message?: string }
+      if (!res.ok) throw new Error(data.message || 'Subscription failed.')
+      setSubMsg(data.message || 'Subscribed!')
+      setSubEmail('')
+    } catch (err) {
+      setSubErr(err instanceof Error ? err.message : 'Unable to subscribe right now.')
+    } finally {
+      setSubBusy(false)
+    }
+  }
+
   return (
     <footer className="border-t border-[#E8E4DD] py-16 px-6 bg-[#FAF8F5]">
       <div className="max-w-6xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-10">
@@ -1247,37 +1281,43 @@ function Footer() {
         <div>
           <p className="font-semibold text-sm text-[#1C1C1C] mb-4">Pages</p>
           <div className="space-y-2.5">
-            {['Features', 'Company', 'Pricing', 'Blog', 'Careers'].map(l => (
-              <a key={l} href="#" className="block text-sm text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors">
-                {l}
-              </a>
-            ))}
+            <a href="#features" className="block text-sm text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors">Features</a>
+            <a href="#pricing" className="block text-sm text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors">Pricing</a>
+            <Link href="/candidate/jobs" className="block text-sm text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors">Open Roles</Link>
+            <Link href="/login" className="block text-sm text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors">Sign in</Link>
+            <Link href="/signup" className="block text-sm text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors">Get started</Link>
           </div>
         </div>
 
         <div>
           <p className="font-semibold text-sm text-[#1C1C1C] mb-4">Policy</p>
           <div className="space-y-2.5">
-            {['Privacy Policy', 'Terms & Conditions', 'Cookie Policy'].map(l => (
-              <a key={l} href="#" className="block text-sm text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors">
-                {l}
-              </a>
-            ))}
+            <Link href="/privacy" className="block text-sm text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors">Privacy Policy</Link>
+            <Link href="/terms" className="block text-sm text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors">Terms &amp; Conditions</Link>
+            <a href="#faq" className="block text-sm text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors">FAQ</a>
           </div>
         </div>
 
         <div>
           <p className="font-semibold text-sm text-[#1C1C1C] mb-4">Newsletter</p>
-          <div className="flex gap-2">
+          <form onSubmit={handleSubscribe} className="flex gap-2">
             <input
               type="email"
+              value={subEmail}
+              onChange={e => setSubEmail(e.target.value)}
               placeholder="Email"
               className="flex-1 min-w-0 px-3 py-2 text-sm border border-[#E8E4DD] rounded-lg outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/20 transition-colors bg-white"
             />
-            <button className="px-3 py-2 bg-[#1C1C1C] text-white text-sm rounded-lg hover:bg-[#333] transition-colors whitespace-nowrap cursor-pointer">
-              Subscribe
+            <button
+              type="submit"
+              disabled={subBusy}
+              className="px-3 py-2 bg-[#1C1C1C] text-white text-sm rounded-lg hover:bg-[#333] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {subBusy ? 'Saving…' : 'Subscribe'}
             </button>
-          </div>
+          </form>
+          {subMsg && <p className="text-xs text-[#0F766E] mt-2">{subMsg}</p>}
+          {subErr && <p className="text-xs text-[#DC2626] mt-2">{subErr}</p>}
         </div>
       </div>
 
@@ -1291,10 +1331,50 @@ function Footer() {
 // ─── Page ──────────────────────────────────────────────────────────────────────
 
 export default function Home() {
+  const [demoOpen, setDemoOpen] = useState(false)
+  const [demoName, setDemoName] = useState('')
+  const [demoEmail, setDemoEmail] = useState('')
+  const [demoCompany, setDemoCompany] = useState('')
+  const [demoBusy, setDemoBusy] = useState(false)
+  const [demoErr, setDemoErr] = useState('')
+  const [demoSuccess, setDemoSuccess] = useState('')
+
+  const handleDemoSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setDemoErr('')
+    setDemoSuccess('')
+    if (demoName.trim().length < 2 || !demoEmail.trim()) {
+      setDemoErr('Please enter your name and work email.')
+      return
+    }
+    setDemoBusy(true)
+    try {
+      const res = await fetch(`${API}/api/public/demo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: demoName.trim(),
+          email: demoEmail.trim(),
+          company: demoCompany.trim() || undefined,
+        }),
+      })
+      const data = (await res.json()) as { message?: string }
+      if (!res.ok) throw new Error(data.message || 'Request failed.')
+      setDemoSuccess(data.message || 'Demo requested!')
+      setDemoName('')
+      setDemoEmail('')
+      setDemoCompany('')
+    } catch (err) {
+      setDemoErr(err instanceof Error ? err.message : 'Unable to connect to server.')
+    } finally {
+      setDemoBusy(false)
+    }
+  }
+
   return (
     <main className="bg-[#FAF8F5]">
       <Navbar />
-      <Hero />
+      <Hero onBookDemo={() => { setDemoErr(''); setDemoSuccess(''); setDemoOpen(true) }} />
       <Benefits />
       <FeaturesSection />
       <Testimonial />
@@ -1304,6 +1384,69 @@ export default function Home() {
       <FAQ />
       <CTABanner />
       <Footer />
+
+      {demoOpen && (
+        <div
+          className="fixed inset-0 bg-black/25 z-50 flex items-center justify-center p-4"
+          onClick={e => e.target === e.currentTarget && setDemoOpen(false)}
+        >
+          <div className="bg-white border border-[#E8E4DD] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-semibold text-[#1C1C1C]">Book a VelocityHire Demo</h2>
+                <p className="text-xs text-[#6B6B6B] mt-0.5">See AI screening, assessments, and interviews in action.</p>
+              </div>
+              <button onClick={() => setDemoOpen(false)} className="p-1.5 hover:bg-[#F5F3EF] rounded-lg cursor-pointer text-[#6B6B6B]">
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleDemoSubmit} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-[#1C1C1C] mb-1">Full Name</label>
+                <input
+                  value={demoName}
+                  onChange={e => setDemoName(e.target.value)}
+                  placeholder="Jane Smith"
+                  className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm text-[#1C1C1C] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#1C1C1C] mb-1">Work Email</label>
+                <input
+                  type="email"
+                  value={demoEmail}
+                  onChange={e => setDemoEmail(e.target.value)}
+                  placeholder="jane@company.com"
+                  className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm text-[#1C1C1C] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#1C1C1C] mb-1">Company (optional)</label>
+                <input
+                  value={demoCompany}
+                  onChange={e => setDemoCompany(e.target.value)}
+                  placeholder="Acme Inc."
+                  className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm text-[#1C1C1C] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
+                />
+              </div>
+              {demoErr && <p className="text-xs text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-3 py-2">{demoErr}</p>}
+              {demoSuccess && <p className="text-xs text-[#16A34A] bg-[#F0FDF4] border border-[#BBF7D0] rounded-lg px-3 py-2">{demoSuccess}</p>}
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" onClick={() => setDemoOpen(false)} className="px-4 py-2 border border-[#E8E4DD] rounded-lg text-xs font-medium text-[#6B6B6B] cursor-pointer">
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={demoBusy}
+                  className="px-4 py-2 bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-60 text-white rounded-lg text-xs font-medium cursor-pointer"
+                >
+                  {demoBusy ? 'Submitting…' : 'Request Demo'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </main>
   )
 }

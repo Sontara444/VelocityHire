@@ -21,6 +21,7 @@ import analyticsRoutes from './routes/analytics'
 import uploadRoutes from './routes/uploads'
 import notificationRoutes from './routes/notifications'
 import organizationRoutes from './routes/organizations'
+import publicRoutes from './routes/public'
 
 const app = express()
 const PORT = process.env.PORT || 3001
@@ -78,6 +79,7 @@ app.use('/api/analytics', analyticsRoutes)
 app.use('/api/uploads', uploadRoutes)
 app.use('/api/notifications', notificationRoutes)
 app.use('/api/organization', organizationRoutes)
+app.use('/api/public', publicRoutes)
 
 // 404 handler
 app.use((_req: Request, res: Response) => {

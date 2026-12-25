@@ -35,6 +35,7 @@ interface ApiAssessment {
   jobId: { _id: string; title: string; department: string } | string | null
   timeLimit: number
   passingScore: number
+  dueDate?: string
   totalPoints: number
   questionCount?: number
   questions?: QuestionItem[]
@@ -97,6 +98,7 @@ export default function DashboardAssessmentsPage() {
   const [jobId, setJobId] = useState('')
   const [timeLimit, setTimeLimit] = useState(30)
   const [passingScore, setPassingScore] = useState(70)
+  const [dueDate, setDueDate] = useState('')
   const [questions, setQuestions] = useState<QuestionItem[]>([emptyQuestion()])
   const [saving, setSaving] = useState(false)
   const [generating, setGenerating] = useState(false)
@@ -137,6 +139,7 @@ export default function DashboardAssessmentsPage() {
     setJobId(jobs[0]?._id ?? '')
     setTimeLimit(30)
     setPassingScore(70)
+    setDueDate('')
     setQuestions([emptyQuestion()])
     setFormError('')
     setModalOpen(true)
@@ -151,6 +154,7 @@ export default function DashboardAssessmentsPage() {
     setJobId(typeof a.jobId === 'object' && a.jobId ? a.jobId._id : String(a.jobId ?? ''))
     setTimeLimit(a.timeLimit)
     setPassingScore(a.passingScore)
+    setDueDate(a.dueDate ? a.dueDate.slice(0, 10) : '')
     setModalOpen(true)
     try {
       const full = await apiFetch<{ success: boolean; data: ApiAssessment }>(`/api/assessments/${a._id}`)
@@ -209,6 +213,7 @@ export default function DashboardAssessmentsPage() {
         jobId: jobId || null,
         timeLimit,
         passingScore,
+        dueDate: dueDate || null,
         questions: cleanQuestions,
       }
       if (editingId) {
@@ -389,6 +394,16 @@ export default function DashboardAssessmentsPage() {
                     <span className="flex items-center gap-1"><Clock size={12} />{a.timeLimit} min</span>
                     <span className="flex items-center gap-1"><Award size={12} />Pass: {a.passingScore}%</span>
                     <span>{a.questionCount ?? 0} questions · {a.totalPoints} pts</span>
+                    {a.dueDate && (
+                      <span className={`px-2 py-0.5 rounded font-medium ${
+                        new Date(a.dueDate) < new Date()
+                          ? 'bg-[#FEF2F2] text-[#DC2626]'
+                          : 'bg-[#FFFBEB] text-[#D97706]'
+                      }`}>
+                        {new Date(a.dueDate) < new Date() ? 'Expired ' : 'Due '}
+                        {new Date(a.dueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -458,7 +473,7 @@ export default function DashboardAssessmentsPage() {
                     className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm resize-none" />
                 </div>
 
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-[#1C1C1C] mb-1">Type</label>
                     <select value={type} onChange={e => setType(e.target.value as typeof type)}
@@ -477,6 +492,11 @@ export default function DashboardAssessmentsPage() {
                   <div>
                     <label className="block text-xs font-medium text-[#1C1C1C] mb-1">Passing Score (%)</label>
                     <input type="number" min={0} max={100} value={passingScore} onChange={e => setPassingScore(Number(e.target.value))}
+                      className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#1C1C1C] mb-1">Due Date (Optional)</label>
+                    <input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)}
                       className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm" />
                   </div>
                 </div>

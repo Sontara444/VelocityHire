@@ -17,6 +17,7 @@ export interface IAssessment {
     organizationId: mongoose.Types.ObjectId;
     timeLimit: number;
     passingScore: number;
+    dueDate?: Date;
     aiGenerated: boolean;
     questions: IQuestion[];
     totalPoints: number;

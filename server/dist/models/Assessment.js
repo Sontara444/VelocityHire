@@ -85,6 +85,9 @@ const assessmentSchema = new mongoose_1.Schema({
         min: 0,
         max: 100,
     },
+    dueDate: {
+        type: Date,
+    },
     aiGenerated: {
         type: Boolean,
         default: false,

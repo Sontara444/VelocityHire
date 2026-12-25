@@ -19,6 +19,7 @@ export interface IAssessment {
   organizationId: mongoose.Types.ObjectId
   timeLimit: number
   passingScore: number
+  dueDate?: Date
   aiGenerated: boolean
   questions: IQuestion[]
   totalPoints: number
@@ -83,6 +84,9 @@ const assessmentSchema = new Schema<AssessmentDocument>(
       required: true,
       min: 0,
       max: 100,
+    },
+    dueDate: {
+      type: Date,
     },
     aiGenerated: {
       type: Boolean,
