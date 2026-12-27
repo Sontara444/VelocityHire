@@ -16,6 +16,7 @@ export interface InterviewScores {
 }
 export interface InterviewAnalysisResult {
     scores: InterviewScores;
+    questionScores?: number[];
     insights: string[];
     recommendation: string;
     strengths: string[];
@@ -39,7 +40,7 @@ export interface RankedCandidate {
     strengths: string[];
     concerns: string[];
 }
-export declare function hasConfiguredKey(keyName: 'ANTHROPIC_API_KEY' | 'GOOGLE_AI_API_KEY'): boolean;
+export declare function hasConfiguredKey(keyName: 'ANTHROPIC_API_KEY' | 'GOOGLE_AI_API_KEY' | 'OPENAI_API_KEY'): boolean;
 export interface GeneratedJobDescription {
     description: string;
     skills: string[];
@@ -53,9 +54,27 @@ export declare function generateJobDescription(title: string, department: string
  */
 export declare function analyzeResume(resumeText: string, jobDescription: string): Promise<ResumeAnalysisResult>;
 /**
- * Analyze an interview transcript using Claude.
+ * Analyze an interview transcript using the first configured LLM (Claude, Gemini, or OpenAI).
  */
 export declare function analyzeInterview(transcript: string, jobDescription: string): Promise<InterviewAnalysisResult>;
+/**
+ * Evaluate interview questions using a configured LLM, falling back to strict relevance scoring.
+ */
+export declare function evaluateInterviewAnswers(params: {
+    candidateName?: string;
+    questions: Array<{
+        id?: string;
+        text: string;
+        answer?: string;
+    }>;
+    jobContext: {
+        title?: string;
+        description?: string;
+        skills?: string[];
+        requirements?: string[];
+    };
+    existingNotes?: string;
+}): Promise<InterviewAnalysisResult>;
 /**
  * Generate assessment questions using Google Gemini.
  */

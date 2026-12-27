@@ -7,10 +7,12 @@ exports.hasConfiguredKey = hasConfiguredKey;
 exports.generateJobDescription = generateJobDescription;
 exports.analyzeResume = analyzeResume;
 exports.analyzeInterview = analyzeInterview;
+exports.evaluateInterviewAnswers = evaluateInterviewAnswers;
 exports.generateQuestions = generateQuestions;
 exports.rankCandidates = rankCandidates;
 const sdk_1 = __importDefault(require("@anthropic-ai/sdk"));
 const generative_ai_1 = require("@google/generative-ai");
+const openai_1 = __importDefault(require("openai"));
 const uuid_1 = require("uuid");
 // Anthropic client
 function getAnthropicClient() {
@@ -131,12 +133,169 @@ Respond ONLY with valid JSON in this exact format (no markdown, no extra text):
     };
     return safeParseJSON(text, fallback);
 }
+function clampScore(n, fallback = 50) {
+    return typeof n === 'number' && !Number.isNaN(n)
+        ? Math.max(0, Math.min(100, Math.round(n)))
+        : fallback;
+}
+const STOP_WORDS = new Set([
+    'the', 'and', 'for', 'that', 'this', 'with', 'you', 'your', 'are', 'was',
+    'were', 'have', 'has', 'had', 'from', 'they', 'their', 'about', 'what',
+    'when', 'where', 'which', 'who', 'how', 'why', 'can', 'could', 'would',
+    'should', 'into', 'out', 'all', 'just', 'like', 'very', 'more', 'some',
+    'than', 'then', 'there', 'here', 'been', 'being', 'will', 'also', 'not',
+    'but', 'because', 'yeah', 'yes', 'okay', 'well', 'umm', 'uhh', 'hmm',
+    'basically', 'actually', 'literally', 'really', 'thing', 'things',
+]);
+const NON_ANSWER_RE = /\b(i\s*don'?t\s*know|no\s*idea|not\s*sure|cannot\s*recall|skip|pass|idk|nothing|none|n\/a|nahi\s*pata|kuch\s*nahi)\b/i;
+const TOPIC_HINTS = [
+    {
+        match: /problem|challenge|bug|difficult|issue/i,
+        hints: ['problem', 'issue', 'bug', 'error', 'debug', 'fixed', 'solved', 'built', 'api', 'database', 'performance', 'solution', 'root', 'tested', 'resolved', 'crash', 'timeout'],
+    },
+    {
+        match: /learn|skill|technolog|tool/i,
+        hints: ['learn', 'docs', 'documentation', 'project', 'practice', 'build', 'course', 'tutorial', 'read', 'experiment', 'concept', 'understand', 'prototype', 'implement'],
+    },
+    {
+        match: /collaborat|team|pressure|conflict|deadline/i,
+        hints: ['team', 'colleague', 'deadline', 'pressure', 'communicat', 'feedback', 'priority', 'helped', 'review', 'shared', 'resolved', 'together', 'coordinate'],
+    },
+    {
+        match: /yourself|background|experience/i,
+        hints: ['experience', 'developer', 'engineer', 'project', 'built', 'worked', 'stack', 'frontend', 'backend', 'role', 'years', 'internship', 'skills'],
+    },
+    {
+        match: /role|interest|company|why/i,
+        hints: ['role', 'company', 'team', 'product', 'impact', 'grow', 'build', 'opportunity', 'skills', 'mission', 'contribute'],
+    },
+];
+const EVIDENCE_TERMS = [
+    'because', 'therefore', 'using', 'implemented', 'designed', 'reduced',
+    'improved', 'optimized', 'tested', 'example', 'deployed', 'measured',
+    'architecture', 'latency', 'throughput', 'schema', 'state', 'cache',
+];
+function tokenizeMeaningful(text) {
+    return (text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter((w) => !STOP_WORDS.has(w));
+}
+function scoreSingleAnswer(questionText, answerText, jobKeywords, jobSkills) {
+    const trimmed = answerText.trim();
+    if (!trimmed)
+        return { score: 0, matchedSkills: [], relevant: false };
+    const tokens = tokenizeMeaningful(trimmed);
+    const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+    if (NON_ANSWER_RE.test(trimmed) && wordCount < 14) {
+        return { score: 18, matchedSkills: [], relevant: false };
+    }
+    if (tokens.length < 3) {
+        return { score: 24, matchedSkills: [], relevant: false };
+    }
+    const unique = new Set(tokens);
+    const diversity = unique.size / tokens.length;
+    const lower = trimmed.toLowerCase();
+    const questionTerms = new Set(tokenizeMeaningful(questionText));
+    const hintTerms = TOPIC_HINTS.filter((h) => h.match.test(questionText)).flatMap((h) => h.hints);
+    let topicHits = 0;
+    for (const w of unique) {
+        if (questionTerms.has(w) || jobKeywords.has(w))
+            topicHits++;
+    }
+    for (const hint of hintTerms) {
+        if (lower.includes(hint))
+            topicHits++;
+    }
+    const matchedSkills = jobSkills.filter((s) => s.trim() && lower.includes(s.toLowerCase()));
+    const relevanceHits = topicHits + matchedSkills.length * 2;
+    let evidenceHits = 0;
+    for (const ev of EVIDENCE_TERMS) {
+        if (lower.includes(ev))
+            evidenceHits++;
+    }
+    if (/\d+/.test(lower))
+        evidenceHits++;
+    const substancePts = Math.min(28, Math.round((unique.size / 16) * 28));
+    const relevancePts = Math.min(42, relevanceHits * 9);
+    const depthPts = Math.min(25, evidenceHits * 7 + (unique.size >= 8 ? 5 : 0));
+    let raw = substancePts + relevancePts + depthPts;
+    if (diversity < 0.45 && tokens.length >= 8) {
+        raw = Math.round(raw * 0.6);
+    }
+    if (relevanceHits === 0) {
+        raw = Math.min(42, raw);
+    }
+    return {
+        score: Math.max(15, Math.min(94, raw)),
+        matchedSkills,
+        relevant: relevanceHits > 0,
+    };
+}
+function buildFallbackInterviewEvaluation(questions, jobContext) {
+    const jobSkills = jobContext.skills ?? [];
+    const jobKeywords = new Set(tokenizeMeaningful(`${jobContext.title ?? ''} ${jobContext.description ?? ''} ${(jobContext.requirements ?? []).join(' ')}`));
+    const graded = questions.map((q) => scoreSingleAnswer(q.text, q.answer ?? '', jobKeywords, jobSkills));
+    const questionScores = graded.map((g) => g.score);
+    const answered = questions.filter((q) => (q.answer ?? '').trim().length > 0);
+    const totalQ = Math.max(1, questions.length);
+    const avgQScore = questionScores.length > 0
+        ? questionScores.reduce((sum, n) => sum + n, 0) / questionScores.length
+        : 0;
+    const relevantCount = graded.filter((g) => g.relevant).length;
+    const allMatchedSkills = Array.from(new Set(graded.flatMap((g) => g.matchedSkills)));
+    const communication = clampScore(avgQScore * 0.85 + (answered.length / totalQ) * 15, 30);
+    const skillFactor = jobSkills.length > 0 ? Math.min(18, Math.round((allMatchedSkills.length / jobSkills.length) * 18)) : 8;
+    const technical = clampScore(avgQScore * 0.82 + skillFactor, 25);
+    const behavioral = clampScore(avgQScore * 0.85 + (relevantCount / totalQ) * 14, 30);
+    const confidence = clampScore((communication + behavioral) / 2, 30);
+    const overall = clampScore((communication + technical + behavioral + confidence) / 4, 28);
+    const recommendation = overall >= 82 ? 'Strong Hire' : overall >= 68 ? 'Hire' : overall >= 48 ? 'Maybe' : 'Pass';
+    const insights = [
+        `Answered ${answered.length} of ${totalQ} interview questions (${relevantCount} relevant to prompts)`,
+        allMatchedSkills.length > 0
+            ? `Referenced role skills: ${allMatchedSkills.join(', ')}`
+            : 'Limited job-specific technical terminology detected in responses',
+    ];
+    const strengths = [];
+    if (relevantCount >= Math.ceil(totalQ * 0.6)) {
+        strengths.push('Addressed most interview prompts directly');
+    }
+    if (allMatchedSkills.length > 0) {
+        strengths.push(`Demonstrated familiarity with ${allMatchedSkills.slice(0, 3).join(', ')}`);
+    }
+    if (strengths.length === 0) {
+        strengths.push(`Completed ${answered.length} of ${totalQ} interview questions`);
+    }
+    const areasForImprovement = [];
+    if (answered.length < totalQ) {
+        areasForImprovement.push('Complete all interview prompts with full responses');
+    }
+    if (relevantCount < totalQ) {
+        areasForImprovement.push('Provide specific, relevant examples directly answering each question');
+    }
+    if (jobSkills.length > 0 && allMatchedSkills.length === 0) {
+        areasForImprovement.push(`Demonstrate practical experience with ${jobSkills.slice(0, 3).join(', ')}`);
+    }
+    if (areasForImprovement.length === 0) {
+        areasForImprovement.push('Probe system trade-offs in final round');
+    }
+    return {
+        scores: { communication, technical, behavioral, confidence, overall },
+        questionScores,
+        insights,
+        strengths,
+        areasForImprovement,
+        recommendation,
+    };
+}
 /**
- * Analyze an interview transcript using Claude.
+ * Analyze an interview transcript using the first configured LLM (Claude, Gemini, or OpenAI).
  */
 async function analyzeInterview(transcript, jobDescription) {
-    const client = getAnthropicClient();
-    const prompt = `You are an expert interviewer and talent assessment specialist. Analyze the following interview transcript for a candidate applying for the described role.
+    const prompt = `You are a strict, objective technical interviewer. Evaluate the candidate's actual answers in the interview transcript against the role description and each specific question asked.
+
+Grading rules:
+- Check accuracy, technical correctness, and whether the candidate directly answered each question.
+- Do NOT reward word count or filler text. Off-topic, vague, incorrect, placeholder, or "I don't know" answers MUST receive low scores (0-45).
+- Give 46-69 only for partial or generic answers, and 70-95 only for accurate, concrete, role-relevant responses.
 
 JOB DESCRIPTION:
 ${jobDescription}
@@ -144,7 +303,7 @@ ${jobDescription}
 INTERVIEW TRANSCRIPT:
 ${transcript}
 
-Evaluate the candidate and respond ONLY with valid JSON in this exact format (no markdown, no extra text):
+Respond ONLY with valid JSON (no markdown, no extra text):
 {
   "scores": {
     "communication": <number 0-100>,
@@ -153,32 +312,91 @@ Evaluate the candidate and respond ONLY with valid JSON in this exact format (no
     "overall": <number 0-100>,
     "confidence": <number 0-100>
   },
-  "insights": [<3-5 key observations about the candidate>],
-  "strengths": [<3-5 demonstrated strengths>],
-  "areasForImprovement": [<2-4 areas needing improvement>],
+  "questionScores": [<number 0-100 for each Q/A pair in order>],
+  "insights": [<2-4 concise observations>],
+  "strengths": [<2-4 demonstrated strengths or "Limited evidence">],
+  "areasForImprovement": [<2-4 specific gaps>],
   "recommendation": "<one of: Strong Hire, Hire, Maybe, Pass>"
 }`;
-    const message = await client.messages.create({
-        model: 'claude-3-5-sonnet-20241022',
-        max_tokens: 1024,
-        messages: [{ role: 'user', content: prompt }],
-    });
-    const content = message.content[0];
-    const text = content.type === 'text' ? content.text : '';
-    const fallback = {
+    let rawText = '';
+    if (hasConfiguredKey('ANTHROPIC_API_KEY')) {
+        const client = getAnthropicClient();
+        const message = await client.messages.create({
+            model: 'claude-3-5-sonnet-20241022',
+            max_tokens: 1024,
+            messages: [{ role: 'user', content: prompt }],
+        });
+        const content = message.content[0];
+        rawText = content.type === 'text' ? content.text : '';
+    }
+    else if (hasConfiguredKey('GOOGLE_AI_API_KEY')) {
+        const genAI = getGoogleAIClient();
+        const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+        const res = await model.generateContent(prompt);
+        rawText = res.response.text();
+    }
+    else if (hasConfiguredKey('OPENAI_API_KEY')) {
+        const openai = new openai_1.default({ apiKey: process.env.OPENAI_API_KEY });
+        const completion = await openai.chat.completions.create({
+            model: 'gpt-4o-mini',
+            messages: [{ role: 'user', content: prompt }],
+            response_format: { type: 'json_object' },
+            max_tokens: 1024,
+        });
+        rawText = completion.choices[0]?.message?.content ?? '';
+    }
+    else {
+        throw new Error('No LLM API key configured for interview analysis');
+    }
+    const parsed = safeParseJSON(rawText, {});
+    if (!parsed.scores || typeof parsed.scores.overall !== 'number') {
+        throw new Error('Invalid LLM interview evaluation response');
+    }
+    return {
         scores: {
-            communication: 50,
-            technical: 50,
-            behavioral: 50,
-            overall: 50,
-            confidence: 50,
+            communication: clampScore(parsed.scores.communication),
+            technical: clampScore(parsed.scores.technical),
+            behavioral: clampScore(parsed.scores.behavioral),
+            confidence: clampScore(parsed.scores.confidence),
+            overall: clampScore(parsed.scores.overall),
         },
-        insights: ['Unable to analyze transcript'],
-        strengths: [],
-        areasForImprovement: [],
-        recommendation: 'Maybe',
+        questionScores: Array.isArray(parsed.questionScores)
+            ? parsed.questionScores.map((s) => clampScore(s))
+            : undefined,
+        insights: Array.isArray(parsed.insights) ? parsed.insights : ['Interview evaluated'],
+        strengths: Array.isArray(parsed.strengths) ? parsed.strengths : [],
+        areasForImprovement: Array.isArray(parsed.areasForImprovement)
+            ? parsed.areasForImprovement
+            : [],
+        recommendation: parsed.recommendation || 'Maybe',
     };
-    return safeParseJSON(text, fallback);
+}
+/**
+ * Evaluate interview questions using a configured LLM, falling back to strict relevance scoring.
+ */
+async function evaluateInterviewAnswers(params) {
+    const { candidateName, questions, jobContext, existingNotes } = params;
+    if (hasConfiguredKey('ANTHROPIC_API_KEY') ||
+        hasConfiguredKey('GOOGLE_AI_API_KEY') ||
+        hasConfiguredKey('OPENAI_API_KEY')) {
+        try {
+            const qaLines = questions.map((q, i) => `Q${i + 1}: ${q.text}\nA${i + 1}: ${q.answer?.trim() || '(No response)'}`);
+            const transcript = [
+                `Candidate: ${candidateName ?? 'Candidate'}`,
+                `Role: ${jobContext.title ?? 'Open Role'}`,
+                ...qaLines,
+                existingNotes ? `Notes: ${existingNotes}` : '',
+            ]
+                .filter(Boolean)
+                .join('\n\n');
+            const jobDesc = `${jobContext.title ?? ''}\n${jobContext.description ?? ''}\nSkills: ${(jobContext.skills ?? []).join(', ')}`;
+            return await analyzeInterview(transcript, jobDesc);
+        }
+        catch {
+            // Fall through to strict heuristic evaluation on LLM failure
+        }
+    }
+    return buildFallbackInterviewEvaluation(questions, jobContext);
 }
 /**
  * Generate assessment questions using Google Gemini.

@@ -13,6 +13,22 @@ const aiService_1 = require("../services/aiService");
 const emailService_1 = require("../services/emailService");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware);
+async function syncApplicationInterviewScore(applicationId, interviewScore) {
+    if (!applicationId)
+        return;
+    const appDoc = await Application_1.Application.findById(applicationId);
+    if (!appDoc)
+        return;
+    const parts = [appDoc.scores?.resume, appDoc.scores?.assessment, interviewScore].filter((n) => typeof n === 'number' && n > 0);
+    appDoc.scores = {
+        ...appDoc.scores,
+        interview: interviewScore,
+        overall: parts.length > 0
+            ? Math.round(parts.reduce((s, n) => s + n, 0) / parts.length)
+            : interviewScore,
+    };
+    await appDoc.save();
+}
 const scheduleSchema = zod_1.z.object({
     applicationId: zod_1.z.string(),
     candidateId: zod_1.z.string(),
@@ -204,7 +220,9 @@ router.post('/:id/complete', (0, errorHandler_1.asyncWrapper)(async (req, res) =
     if (req.user.role === 'candidate') {
         query.candidateId = req.user.userId;
     }
-    const existing = await Interview_1.Interview.findOne(query);
+    const existing = await Interview_1.Interview.findOne(query)
+        .populate('jobId', 'title description skills requirements')
+        .populate('candidateId', 'name');
     if (!existing) {
         throw new errorHandler_1.CustomError('Interview not found', 404);
     }
@@ -212,46 +230,67 @@ router.post('/:id/complete', (0, errorHandler_1.asyncWrapper)(async (req, res) =
         status: 'completed',
         completedAt: new Date(),
     };
-    if (aiScores)
-        updateData.aiScores = aiScores;
     if (transcriptUrl)
         updateData.transcriptUrl = transcriptUrl;
     if (recordingUrl)
         updateData.recordingUrl = recordingUrl;
     if (proctoringReport)
         updateData.proctoringReport = proctoringReport;
-    if (feedback)
-        updateData.feedback = feedback;
     if (duration !== undefined)
         updateData.duration = duration;
+    let finalQuestions = (existing.questions ?? []).map((q) => ({
+        id: q.id,
+        text: q.text,
+        answer: q.answer,
+        score: q.score,
+    }));
     if (answers && answers.length > 0) {
         const existingTextById = new Map(existing.questions.map((q) => [q.id, q.text]));
-        updateData.questions = answers.map((a) => ({
+        finalQuestions = answers.map((a) => ({
             id: a.id,
             text: a.text || existingTextById.get(a.id) || 'Interview Question',
             answer: a.answer,
             score: a.score,
         }));
     }
+    if (req.user.role === 'candidate') {
+        // Never trust client-submitted scores; evaluate AI interviews server-side
+        if (existing.type === 'ai') {
+            const job = existing.jobId;
+            const cand = existing.candidateId;
+            const evaluation = await (0, aiService_1.evaluateInterviewAnswers)({
+                candidateName: cand?.name,
+                questions: finalQuestions,
+                jobContext: {
+                    title: job?.title,
+                    description: job?.description,
+                    skills: job?.skills,
+                    requirements: job?.requirements,
+                },
+            });
+            updateData.aiScores = evaluation.scores;
+            updateData.feedback = `${evaluation.recommendation} — ${evaluation.insights.join('. ')}.`;
+            if (evaluation.questionScores) {
+                finalQuestions = finalQuestions.map((q, i) => ({
+                    ...q,
+                    score: evaluation.questionScores?.[i] ?? q.score,
+                }));
+            }
+        }
+    }
+    else {
+        if (aiScores)
+            updateData.aiScores = aiScores;
+        if (feedback)
+            updateData.feedback = feedback;
+    }
+    updateData.questions = finalQuestions;
     const interview = await Interview_1.Interview.findByIdAndUpdate(req.params.id, { $set: updateData }, { new: true });
     if (!interview) {
         throw new errorHandler_1.CustomError('Interview not found', 404);
     }
-    // Update application interview score & overall average
-    if (aiScores?.overall) {
-        const appDoc = await Application_1.Application.findById(interview.applicationId);
-        if (appDoc) {
-            const parts = [appDoc.scores?.resume, appDoc.scores?.assessment, aiScores.overall].filter((n) => typeof n === 'number' && n > 0);
-            const overall = parts.length > 0
-                ? Math.round(parts.reduce((s, n) => s + n, 0) / parts.length)
-                : aiScores.overall;
-            appDoc.scores = {
-                ...appDoc.scores,
-                interview: aiScores.overall,
-                overall,
-            };
-            await appDoc.save();
-        }
+    if (interview.aiScores?.overall) {
+        await syncApplicationInterviewScore(interview.applicationId, interview.aiScores.overall);
     }
     res.json({ success: true, data: interview });
 }));
@@ -338,79 +377,31 @@ router.post('/:id/ai-evaluate', (0, auth_1.requireRole)('recruiter', 'admin'), (
     }
     const job = interview.jobId;
     const cand = interview.candidateId;
-    const qaLines = (interview.questions ?? []).map((q, i) => `Q${i + 1}: ${q.text}\nA${i + 1}: ${q.answer || '(No written response recorded)'}`);
-    const transcript = [
-        `Candidate: ${cand?.name ?? 'Candidate'}`,
-        `Role: ${job?.title ?? 'Open Role'}`,
-        ...qaLines,
-        interview.feedback ? `Existing Notes: ${interview.feedback}` : '',
-    ]
-        .filter(Boolean)
-        .join('\n\n');
-    const answered = (interview.questions ?? []).filter((q) => (q.answer || '').trim().length > 0);
-    const totalQ = Math.max(1, (interview.questions ?? []).length);
-    const avgChars = answered.length > 0
-        ? answered.reduce((s, q) => s + (q.answer || '').trim().length, 0) / answered.length
-        : 0;
-    const allAnswerText = answered.map((q) => (q.answer || '').toLowerCase()).join(' ');
-    const jobSkills = job?.skills ?? [];
-    const matchedSkills = jobSkills.filter((s) => allAnswerText.includes(s.toLowerCase()));
-    const comm = Math.min(95, Math.max(58, Math.round(62 + (answered.length / totalQ) * 18 + Math.min(15, avgChars / 15))));
-    const tech = Math.min(96, Math.max(55, Math.round(60 + (jobSkills.length > 0 ? (matchedSkills.length / jobSkills.length) * 28 : 18) + (answered.length / totalQ) * 8)));
-    const behav = Math.min(95, Math.max(60, Math.round(64 + (answered.length / totalQ) * 20 + Math.min(10, avgChars / 20))));
-    const conf = Math.min(94, Math.max(60, Math.round((comm + behav) / 2)));
-    const overall = Math.round((comm + tech + behav + conf) / 4);
-    let evaluation = {
-        scores: {
-            communication: comm,
-            technical: tech,
-            behavioral: behav,
-            confidence: conf,
-            overall,
+    const evaluation = await (0, aiService_1.evaluateInterviewAnswers)({
+        candidateName: cand?.name,
+        questions: interview.questions ?? [],
+        jobContext: {
+            title: job?.title,
+            description: job?.description,
+            skills: job?.skills,
+            requirements: job?.requirements,
         },
-        insights: [
-            `Answered ${answered.length} of ${totalQ} interview prompts`,
-            matchedSkills.length > 0
-                ? `Referenced role skills: ${matchedSkills.join(', ')}`
-                : 'Responses reviewed for structure and clarity',
-        ],
-        strengths: [
-            answered.length >= Math.ceil(totalQ / 2)
-                ? 'Consistent engagement across interview questions'
-                : 'Completed interview session',
-            ...(matchedSkills.length > 0 ? [`Demonstrated familiarity with ${matchedSkills.slice(0, 3).join(', ')}`] : []),
-        ],
-        areasForImprovement: answered.length < totalQ
-            ? ['Provide written/verbal answers for all prompts']
-            : ['Follow up on system depth in final panel round'],
-        recommendation: overall >= 85 ? 'Strong Hire' : overall >= 72 ? 'Hire' : 'Maybe',
-    };
-    if ((0, aiService_1.hasConfiguredKey)('ANTHROPIC_API_KEY')) {
-        try {
-            const jobDesc = `${job?.title ?? ''}\n${job?.description ?? ''}\nSkills: ${jobSkills.join(', ')}`;
-            evaluation = await (0, aiService_1.analyzeInterview)(transcript, jobDesc);
-        }
-        catch {
-            // Fallback to deterministic grading
-        }
+        existingNotes: interview.feedback,
+    });
+    if (evaluation.questionScores && interview.questions?.length) {
+        interview.questions = interview.questions.map((q, i) => ({
+            id: q.id,
+            text: q.text,
+            answer: q.answer,
+            score: evaluation.questionScores?.[i] ?? q.score,
+        }));
     }
     interview.aiScores = evaluation.scores;
     interview.status = 'completed';
     interview.completedAt = interview.completedAt ?? new Date();
     interview.feedback = `${evaluation.recommendation} — ${evaluation.insights.join('. ')}.`;
     await interview.save();
-    const appDoc = await Application_1.Application.findById(interview.applicationId);
-    if (appDoc) {
-        const parts = [appDoc.scores?.resume, appDoc.scores?.assessment, evaluation.scores.overall].filter((n) => typeof n === 'number' && n > 0);
-        appDoc.scores = {
-            ...appDoc.scores,
-            interview: evaluation.scores.overall,
-            overall: parts.length > 0
-                ? Math.round(parts.reduce((s, n) => s + n, 0) / parts.length)
-                : evaluation.scores.overall,
-        };
-        await appDoc.save();
-    }
+    await syncApplicationInterviewScore(interview.applicationId, evaluation.scores.overall);
     res.json({ success: true, data: { interview, evaluation } });
 }));
 exports.default = router;

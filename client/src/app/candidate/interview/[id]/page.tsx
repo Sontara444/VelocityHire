@@ -724,14 +724,6 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
       answer: finalMap[q.id] || '',
     }))
 
-    const answeredCount = answeredEntries.filter(a => a.answer.trim().length > 0).length
-    const avgLen =
-      answeredCount > 0
-        ? answeredEntries.reduce((s, a) => s + a.answer.trim().length, 0) / answeredCount
-        : 0
-    const completionRatio = questions.length > 0 ? answeredCount / questions.length : 0
-    const depthBonus = Math.min(20, Math.round(avgLen / 12))
-    const baseScore = Math.max(50, Math.min(95, Math.round(55 + completionRatio * 22 + depthBonus)))
     const riskScore = Math.min(100, tabSwitches * 18 + (identityVerified ? 4 : 15))
     const riskLevel: 'low' | 'medium' | 'high' =
       riskScore >= 50 ? 'high' : riskScore >= 25 ? 'medium' : 'low'
@@ -753,13 +745,6 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
             duration: Math.max(1, Math.round(elapsed / 60)),
             answers: answeredEntries,
             ...(recordingUrl ? { recordingUrl } : {}),
-            aiScores: {
-              communication: baseScore,
-              technical: Math.max(50, baseScore - 2),
-              behavioral: Math.min(96, baseScore + 2),
-              confidence: identityVerified ? Math.min(95, baseScore + 1) : Math.max(50, baseScore - 5),
-              overall: baseScore,
-            },
             proctoringReport: {
               riskScore,
               riskLevel,
@@ -768,7 +753,6 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
               events,
               identityVerified,
             },
-            feedback: `Candidate answered ${answeredCount} of ${questions.length} questions.`,
           }),
         }
       )
@@ -1070,7 +1054,7 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
           {[
             { label: 'Duration', value: `${interview.duration ?? Math.max(1, Math.round(elapsed / 60))} min`, icon: Clock },
             { label: 'Questions', value: `${interviewInfo.totalQuestions}`, icon: BookOpen },
-            { label: 'AI Score', value: interview.aiScores?.overall ? `${interview.aiScores.overall}/100` : 'Saved', icon: Video },
+            { label: 'AI Score', value: interview.aiScores?.overall ? `${interview.aiScores.overall}/100` : 'Pending Review', icon: Video },
           ].map(stat => {
             const Icon = stat.icon
             return (

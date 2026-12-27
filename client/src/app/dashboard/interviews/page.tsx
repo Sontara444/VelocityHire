@@ -785,7 +785,14 @@ export default function InterviewsPage() {
                     <div className="space-y-2">
                       {reportTarget.questions.map((q, idx) => (
                         <div key={q.id || idx} className="bg-[#FAF8F5] border border-[#E8E4DD] rounded-lg p-3 text-xs">
-                          <p className="font-medium text-[#1C1C1C]">{idx + 1}. {q.text}</p>
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-medium text-[#1C1C1C]">{idx + 1}. {q.text}</p>
+                            {typeof q.score === 'number' && (
+                              <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-white border border-[#E8E4DD] flex-shrink-0" style={{ color: scoreColor(q.score) }}>
+                                {q.score}/100
+                              </span>
+                            )}
+                          </div>
                           {q.answer && <p className="text-[#6B6B6B] mt-1">{q.answer}</p>}
                         </div>
                       ))}
