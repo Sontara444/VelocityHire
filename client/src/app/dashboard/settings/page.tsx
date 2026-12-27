@@ -40,6 +40,7 @@ interface ApiUser {
   name: string
   email: string
   role: 'recruiter' | 'candidate' | 'admin'
+  authProvider?: 'local' | 'google'
   avatar?: string
   preferences?: ApiPreferences
   lastLogin?: string
@@ -255,21 +256,31 @@ export default function SettingsPage() {
     }
   }
 
+  const isGoogleOnly = user?.authProvider === 'google'
+
   const handleChangePassword = async () => {
     setPwError('')
     setPwSaved(false)
-    if (!currentPassword || newPassword.length < 8) {
-      setPwError('Enter current password and a new password of at least 8 characters.')
+    if ((!isGoogleOnly && !currentPassword) || newPassword.length < 8) {
+      setPwError(
+        isGoogleOnly
+          ? 'Enter a new password of at least 8 characters.'
+          : 'Enter current password and a new password of at least 8 characters.'
+      )
       return
     }
     setPwSaving(true)
     try {
       await apiFetch('/api/auth/password', {
         method: 'PUT',
-        body: JSON.stringify({ currentPassword, newPassword }),
+        body: JSON.stringify({
+          ...(isGoogleOnly ? {} : { currentPassword }),
+          newPassword,
+        }),
       })
       setCurrentPassword('')
       setNewPassword('')
+      setUser(prev => (prev ? { ...prev, authProvider: 'local' } : prev))
       setPwSaved(true)
       setTimeout(() => setPwSaved(false), 3000)
     } catch (e) {
@@ -556,19 +567,28 @@ export default function SettingsPage() {
                 )}
               </Section>
 
-              <Section title="Password & Security" description="Keep your account secure">
+              <Section
+                title="Password & Security"
+                description={
+                  isGoogleOnly
+                    ? 'Signed in with Google — set a local password if you also want to sign in with email'
+                    : 'Keep your account secure'
+                }
+              >
                 <div className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-[#6B6B6B] uppercase tracking-wide mb-1.5">Current Password</label>
-                      <input
-                        type="password"
-                        value={currentPassword}
-                        onChange={e => setCurrentPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2.5 text-sm text-[#1C1C1C] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
-                      />
-                    </div>
+                  <div className={`grid grid-cols-1 ${isGoogleOnly ? '' : 'sm:grid-cols-2'} gap-3`}>
+                    {!isGoogleOnly && (
+                      <div>
+                        <label className="block text-xs font-medium text-[#6B6B6B] uppercase tracking-wide mb-1.5">Current Password</label>
+                        <input
+                          type="password"
+                          value={currentPassword}
+                          onChange={e => setCurrentPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2.5 text-sm text-[#1C1C1C] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
+                        />
+                      </div>
+                    )}
                     <div>
                       <label className="block text-xs font-medium text-[#6B6B6B] uppercase tracking-wide mb-1.5">New Password</label>
                       <input
@@ -592,11 +612,11 @@ export default function SettingsPage() {
                   )}
                   <button
                     onClick={handleChangePassword}
-                    disabled={pwSaving || !currentPassword || newPassword.length < 8}
+                    disabled={pwSaving || (!isGoogleOnly && !currentPassword) || newPassword.length < 8}
                     className="flex items-center gap-2 bg-[#0F766E] hover:bg-[#115E59] text-white px-4 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <Lock size={12} strokeWidth={1.5} />
-                    {pwSaving ? 'Updating…' : 'Update Password'}
+                    {pwSaving ? 'Updating…' : isGoogleOnly ? 'Set Password' : 'Update Password'}
                   </button>
                 </div>
               </Section>

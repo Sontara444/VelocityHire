@@ -127,7 +127,11 @@ export default function ProctoringReportPage({ params }: { params: { id: string 
     setUpdating(true)
     setNotice('')
     try {
-      await apiFetch(`/api/interviews/${interview._id}/proctoring`, {
+      const res = await apiFetch<{
+        success: boolean
+        stageUpdated?: boolean
+        currentStage?: string
+      }>(`/api/interviews/${interview._id}/proctoring`, {
         method: 'PATCH',
         body: JSON.stringify({
           status,
@@ -135,11 +139,15 @@ export default function ProctoringReportPage({ params }: { params: { id: string 
         }),
       })
       setActionStatus(status)
-      setNotice(
-        status === 'cleared'
-          ? 'Cleared and candidate moved to Shortlisted stage.'
-          : 'Interview flagged for manual review.'
-      )
+      if (status === 'cleared') {
+        setNotice(
+          res.stageUpdated === false && res.currentStage
+            ? `Proctoring cleared (candidate remains in ${res.currentStage} stage).`
+            : 'Cleared and candidate moved to Shortlisted stage.'
+        )
+      } else {
+        setNotice('Interview flagged for manual review.')
+      }
     } finally {
       setUpdating(false)
     }

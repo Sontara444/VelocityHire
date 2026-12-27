@@ -40,6 +40,8 @@ const questionSchema = new mongoose_1.Schema({
     text: { type: String, required: true },
     options: [{ type: String }],
     correct: { type: mongoose_1.Schema.Types.Mixed, required: true },
+    starterCode: { type: String },
+    expectedKeywords: [{ type: String }],
     explanation: { type: String },
     difficulty: {
         type: String,

@@ -232,6 +232,17 @@ function CandidatesContent() {
 
   useAutoRefresh(loadData)
 
+  useEffect(() => {
+    if (!activeRowMenu) return
+    const handleOutside = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('[data-action-menu]')) {
+        setActiveRowMenu(null)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    return () => document.removeEventListener('mousedown', handleOutside)
+  }, [activeRowMenu])
+
   const handleStageUpdate = async (appId: string, nextStage: string) => {
     setActionBusy(true)
     setActiveRowMenu(null)
@@ -508,7 +519,7 @@ function CandidatesContent() {
                       <Clock className="w-3 h-3 flex-shrink-0" strokeWidth={1.5} />
                       {fmtDate(app.createdAt)}
                     </div>
-                    <div className="flex items-center gap-2 relative">
+                    <div data-action-menu className="flex items-center gap-2 relative">
                       <Link href={`/dashboard/candidates/${app._id}`}
                         className="text-xs text-[#0F766E] font-medium hover:text-[#115E59] transition-colors cursor-pointer">
                         View

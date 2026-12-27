@@ -111,6 +111,17 @@ export default function JobsPage() {
       .finally(() => setLoading(false))
   }, [])
 
+  useEffect(() => {
+    if (!openMenu) return
+    const handleOutside = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('[data-action-menu]')) {
+        setOpenMenu(null)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    return () => document.removeEventListener('mousedown', handleOutside)
+  }, [openMenu])
+
   const filtered = jobs.filter(j => {
     const q = search.toLowerCase()
     return (
@@ -361,7 +372,7 @@ export default function JobsPage() {
                       <span className={`text-xs px-2 py-0.5 rounded-md font-medium ${sc.style}`}>{sc.label}</span>
                     </div>
                   </div>
-                  <div className="relative">
+                  <div data-action-menu className="relative">
                     <button onClick={() => setOpenMenu(openMenu === job._id ? null : job._id)}
                       className="p-1.5 rounded-lg hover:bg-[#F5F3EF] transition-colors cursor-pointer text-[#6B6B6B] hover:text-[#1C1C1C]">
                       <MoreHorizontal size={16} strokeWidth={1.5} />

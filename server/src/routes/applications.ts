@@ -6,6 +6,7 @@ import { User } from '../models/User'
 import { authMiddleware } from '../middleware/auth'
 import { asyncWrapper, CustomError } from '../middleware/errorHandler'
 import { notifyUser } from '../services/emailService'
+import { syncJobCounters } from '../utils/jobCounters'
 
 const router = Router()
 router.use(authMiddleware)
@@ -67,7 +68,7 @@ router.post(
       ],
     })
 
-    await Job.findByIdAndUpdate(job._id, { $inc: { applicantCount: 1 } })
+    await syncJobCounters(job._id)
 
     const populated = await Application.findById(application._id)
       .populate('jobId', 'title department location type status')

@@ -1,9 +1,9 @@
 'use client'
 
-import { useState, useEffect, useCallback, Suspense } from 'react'
+import { useState, useEffect, useCallback, useRef, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import {
-  Clock, ChevronLeft, ChevronRight, List, CheckCircle, AlertCircle,
+  Clock, ChevronLeft, ChevronRight, List, CheckCircle, AlertCircle, Play, RotateCcw, Code2,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 
@@ -13,6 +13,7 @@ interface ApiQuestion {
   id: string
   text: string
   options: string[]
+  starterCode?: string
   difficulty: string
   points: number
 }
@@ -53,6 +54,16 @@ function formatTime(seconds: number): string {
   const s = seconds % 60
   if (h > 0) return [h, m, s].map(v => String(v).padStart(2, '0')).join(':')
   return [m, s].map(v => String(v).padStart(2, '0')).join(':')
+}
+
+function isQuestionAnswered(q: ApiQuestion, value: number | string | undefined): boolean {
+  if (value === undefined) return false
+  if ((q.options ?? []).length > 0) return typeof value === 'number'
+  if (typeof value !== 'string') return false
+  const trimmed = value.trim()
+  if (trimmed.length === 0) return false
+  if (q.starterCode && trimmed === q.starterCode.trim()) return false
+  return true
 }
 
 function Skeleton({ className }: { className?: string }) {
@@ -132,25 +143,27 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
   const [loadError, setLoadError] = useState('')
 
   const [currentQ, setCurrentQ] = useState(0)
-  const [answers, setAnswers] = useState<Record<string, number>>({})
+  const [answers, setAnswers] = useState<Record<string, number | string>>({})
   const [timeLeft, setTimeLeft] = useState(0)
   const [submitted, setSubmitted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [result, setResult] = useState<SubmitResult | null>(null)
+  const [codeOutput, setCodeOutput] = useState<{ logs: string[]; error?: string } | null>(null)
 
   useEffect(() => {
-    apiFetch<{ success: boolean; data: ApiAssessmentData }>(`/api/assessments/${assessmentId}/questions`)
+    const query = applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : ''
+    apiFetch<{ success: boolean; data: ApiAssessmentData }>(`/api/assessments/${assessmentId}/questions${query}`)
       .then(r => {
         setData(r.data)
         setTimeLeft(r.data.timeLimit * 60)
       })
       .catch(e => setLoadError(e.message ?? 'Failed to load assessment'))
       .finally(() => setLoading(false))
-  }, [assessmentId])
+  }, [assessmentId, applicationId])
 
   const handleSubmit = useCallback(async () => {
-    if (!data || submitting) return
+    if (!data || submitting || submitted) return
     setSubmitting(true)
     setSubmitError('')
     const formattedAnswers = data.questions.map(q => ({
@@ -175,19 +188,36 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
       setSubmitError(e instanceof Error ? e.message : 'Failed to submit assessment')
       setSubmitting(false)
     }
-  }, [data, answers, assessmentId, applicationId, timeLeft, submitting])
+  }, [data, answers, assessmentId, applicationId, timeLeft, submitting, submitted])
 
-  // Countdown timer
+  const submitRef = useRef(handleSubmit)
+  const timerStartedRef = useRef(false)
+  const autoSubmittedRef = useRef(false)
+
   useEffect(() => {
-    if (!data || submitted || timeLeft <= 0) return
+    submitRef.current = handleSubmit
+  }, [handleSubmit])
+
+  useEffect(() => {
+    if (data && timeLeft > 0) timerStartedRef.current = true
+  }, [data, timeLeft])
+
+  // Countdown timer interval (runs once per active session instead of recreating each second)
+  useEffect(() => {
+    if (!data || submitted) return
     const interval = setInterval(() => {
-      setTimeLeft(prev => {
-        if (prev <= 1) { clearInterval(interval); handleSubmit(); return 0 }
-        return prev - 1
-      })
+      setTimeLeft(prev => (prev <= 1 ? 0 : prev - 1))
     }, 1000)
     return () => clearInterval(interval)
-  }, [data, submitted, timeLeft, handleSubmit])
+  }, [data, submitted])
+
+  // Auto-submit safely outside setState updater when countdown reaches 0
+  useEffect(() => {
+    if (timerStartedRef.current && data && !submitted && timeLeft === 0 && !autoSubmittedRef.current) {
+      autoSubmittedRef.current = true
+      submitRef.current()
+    }
+  }, [data, submitted, timeLeft])
 
   if (loading) {
     return (
@@ -227,10 +257,56 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
   const questions = data.questions
   const total = questions.length
   const question = questions[currentQ]
-  const answeredSet = new Set(Object.keys(answers))
+  const answeredSet = new Set(
+    questions.filter(q => isQuestionAnswered(q, answers[q.id])).map(q => q.id)
+  )
   const answeredCount = answeredSet.size
   const isWarning = timeLeft < 300
   const hasOptions = (question.options ?? []).length > 0
+  const isCoding = !hasOptions && data.type === 'coding'
+
+  const goToQuestion = (index: number) => {
+    setCodeOutput(null)
+    setCurrentQ(index)
+  }
+
+  const currentCode =
+    typeof answers[question.id] === 'string'
+      ? String(answers[question.id])
+      : (question.starterCode ?? '')
+
+  const handleRunCode = () => {
+    const logs: string[] = []
+    const mockConsole = {
+      log: (...args: unknown[]) => logs.push(args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a)).join(' ')),
+      warn: (...args: unknown[]) => logs.push(args.map(a => String(a)).join(' ')),
+      error: (...args: unknown[]) => logs.push(`Error: ${args.map(a => String(a)).join(' ')}`),
+    }
+    try {
+      const fn = new Function('console', currentCode) as (c: typeof mockConsole) => unknown
+      const ret = fn(mockConsole)
+      if (ret !== undefined) logs.push(`→ ${typeof ret === 'object' ? JSON.stringify(ret) : String(ret)}`)
+      setCodeOutput({ logs: logs.length > 0 ? logs : ['Executed cleanly (no console output).'] })
+    } catch (err) {
+      setCodeOutput({
+        logs,
+        error: err instanceof Error ? err.message : 'Runtime error',
+      })
+    }
+  }
+
+  const handleCodeTab = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key !== 'Tab') return
+    e.preventDefault()
+    const el = e.currentTarget
+    const start = el.selectionStart
+    const end = el.selectionEnd
+    const next = currentCode.slice(0, start) + '  ' + currentCode.slice(end)
+    setAnswers(p => ({ ...p, [question.id]: next }))
+    requestAnimationFrame(() => {
+      el.selectionStart = el.selectionEnd = start + 2
+    })
+  }
 
   return (
     <div className="flex flex-col h-[calc(100vh-3.5rem)] overflow-hidden bg-white">
@@ -266,10 +342,10 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
       </div>
 
       {/* ── MAIN BODY ── */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-col md:flex-row flex-1 overflow-hidden">
 
         {/* ── LEFT PANEL — Question ── */}
-        <div className="w-96 border-r border-[#E8E4DD] flex flex-col bg-white">
+        <div className={`${isCoding ? 'w-full md:w-[540px] lg:w-[620px]' : 'w-full md:w-96'} border-b md:border-b-0 md:border-r border-[#E8E4DD] flex flex-col bg-white min-h-0 flex-1 md:flex-initial`}>
           <div className="p-5 border-b border-[#E8E4DD]">
             <div className="flex items-center justify-between mb-3">
               <p className="text-xs font-medium text-[#6B6B6B] uppercase tracking-wide">
@@ -279,7 +355,7 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
             </div>
             <div className="flex items-center gap-1.5">
               {questions.map((_, i) => (
-                <button key={i} onClick={() => setCurrentQ(i)}
+                <button key={i} onClick={() => goToQuestion(i)}
                   className={`transition-all cursor-pointer rounded-full ${
                     i === currentQ        ? 'w-5 h-2.5 bg-[#0F766E]' :
                     answeredSet.has(questions[i].id) ? 'w-2.5 h-2.5 bg-[#0F766E]' :
@@ -316,12 +392,67 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
                   )
                 })}
               </div>
+            ) : isCoding ? (
+              <div className="mt-5 space-y-2.5">
+                <div className="rounded-xl overflow-hidden border border-[#27272A] bg-[#111113]">
+                  <div className="flex items-center justify-between px-3.5 py-2 bg-[#18181B] border-b border-[#27272A]">
+                    <span className="flex items-center gap-1.5 text-xs font-medium text-[#E5E7EB]">
+                      <Code2 className="w-3.5 h-3.5 text-[#2DD4BF]" />JavaScript Sandbox
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {question.starterCode && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAnswers(p => {
+                              const next = { ...p }
+                              delete next[question.id]
+                              return next
+                            })
+                            setCodeOutput(null)
+                          }}
+                          className="flex items-center gap-1 text-[11px] text-white/60 hover:text-white cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />Reset
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleRunCode}
+                        className="flex items-center gap-1 bg-[#0F766E] hover:bg-[#115E59] text-white text-[11px] font-medium px-2.5 py-1 rounded-md cursor-pointer"
+                      >
+                        <Play className="w-3 h-3" />Run Code
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    value={currentCode}
+                    onChange={e => setAnswers(p => ({ ...p, [question.id]: e.target.value }))}
+                    onKeyDown={handleCodeTab}
+                    spellCheck={false}
+                    rows={10}
+                    placeholder="// Write your solution here..."
+                    className="w-full bg-[#111113] text-[#F4F4F5] font-mono text-xs leading-relaxed p-3.5 focus:outline-none resize-y"
+                  />
+                </div>
+                {codeOutput && (
+                  <div className="rounded-xl bg-[#18181B] border border-[#27272A] p-3 text-xs font-mono">
+                    <p className="text-[10px] uppercase tracking-wider text-white/50 mb-1">Console Output</p>
+                    {codeOutput.logs.map((line, i) => (
+                      <p key={i} className="text-[#34D399] whitespace-pre-wrap">{line}</p>
+                    ))}
+                    {codeOutput.error && (
+                      <p className="text-[#F87171] whitespace-pre-wrap">{codeOutput.error}</p>
+                    )}
+                  </div>
+                )}
+              </div>
             ) : (
               <div className="mt-6">
                 <p className="text-xs text-[#6B6B6B] mb-2">Your Answer</p>
                 <textarea
                   value={typeof answers[question.id] === 'string' ? String(answers[question.id]) : ''}
-                  onChange={e => setAnswers(p => ({ ...p, [question.id]: e.target.value as unknown as number }))}
+                  onChange={e => setAnswers(p => ({ ...p, [question.id]: e.target.value }))}
                   placeholder="Type your answer here..."
                   rows={5}
                   className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm text-[#1C1C1C] placeholder-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] resize-none"
@@ -329,7 +460,7 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
               </div>
             )}
 
-            {answers[question.id] !== undefined && (
+            {isQuestionAnswered(question, answers[question.id]) && (
               <div className="mt-4 flex items-center gap-2 bg-[#F0FDF4] border border-[#BBF7D0] rounded-lg px-4 py-2.5">
                 <CheckCircle className="w-4 h-4 text-[#16A34A] flex-shrink-0" strokeWidth={1.5} />
                 <p className="text-xs text-[#16A34A] font-medium">Answer recorded</p>
@@ -344,7 +475,7 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
 
           <div className="p-5 border-t border-[#E8E4DD] flex items-center justify-between">
             <button
-              onClick={() => setCurrentQ(p => Math.max(0, p - 1))}
+              onClick={() => goToQuestion(Math.max(0, currentQ - 1))}
               disabled={currentQ === 0}
               className="flex items-center gap-1.5 text-sm text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
@@ -352,7 +483,7 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
             </button>
             {currentQ < total - 1 ? (
               <button
-                onClick={() => setCurrentQ(p => Math.min(total - 1, p + 1))}
+                onClick={() => goToQuestion(Math.min(total - 1, currentQ + 1))}
                 className="flex items-center gap-1.5 bg-[#0F766E] hover:bg-[#115E59] text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer"
               >
                 Next <ChevronRight className="w-4 h-4" strokeWidth={1.5} />
@@ -382,7 +513,7 @@ function AssessmentRoom({ assessmentId }: { assessmentId: string }) {
                   const isAnswered = answeredSet.has(q.id)
                   const isCurrent = i === currentQ
                   return (
-                    <button key={i} onClick={() => setCurrentQ(i)}
+                    <button key={i} onClick={() => goToQuestion(i)}
                       className={`w-9 h-9 rounded-lg text-xs font-medium transition-all cursor-pointer border ${
                         isCurrent  ? 'ring-2 ring-[#0F766E] bg-white text-[#0F766E] border-[#0F766E]' :
                         isAnswered ? 'bg-[#0F766E] text-white border-[#0F766E]' :

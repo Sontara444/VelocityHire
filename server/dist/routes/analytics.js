@@ -6,6 +6,7 @@ const Job_1 = require("../models/Job");
 const auth_1 = require("../middleware/auth");
 const errorHandler_1 = require("../middleware/errorHandler");
 const organization_1 = require("../utils/organization");
+const jobCounters_1 = require("../utils/jobCounters");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware);
 router.use((0, auth_1.requireRole)('recruiter', 'admin'));
@@ -138,11 +139,14 @@ router.get('/jobs', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
         .select('title department applicantCount screenedCount shortlistedCount status createdAt')
         .sort({ createdAt: -1 })
         .limit(20);
-    const jobMetrics = await Promise.all(jobs.map(async (job) => {
-        const [totalApps, hiredApps] = await Promise.all([
-            Application_1.Application.countDocuments({ jobId: job._id }),
-            Application_1.Application.countDocuments({ jobId: job._id, stage: 'hired' }),
-        ]);
+    const countsByJob = await (0, jobCounters_1.getJobStageCounts)(jobs.map((j) => j._id));
+    const jobMetrics = jobs.map((job) => {
+        const counts = countsByJob.get(String(job._id)) ?? {
+            applicantCount: 0,
+            screenedCount: 0,
+            shortlistedCount: 0,
+            hiredCount: 0,
+        };
         return {
             job: {
                 id: job._id,
@@ -150,13 +154,15 @@ router.get('/jobs', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
                 department: job.department,
                 status: job.status,
             },
-            applicants: totalApps,
-            screened: job.screenedCount,
-            shortlisted: job.shortlistedCount,
-            hired: hiredApps,
-            conversionRate: totalApps > 0 ? Math.round((hiredApps / totalApps) * 100) : 0,
+            applicants: counts.applicantCount,
+            screened: counts.screenedCount,
+            shortlisted: counts.shortlistedCount,
+            hired: counts.hiredCount,
+            conversionRate: counts.applicantCount > 0
+                ? Math.round((counts.hiredCount / counts.applicantCount) * 100)
+                : 0,
         };
-    }));
+    });
     res.json({ success: true, data: jobMetrics });
 }));
 // GET /api/analytics/sources

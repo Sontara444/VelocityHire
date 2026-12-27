@@ -4,6 +4,8 @@ export interface IQuestion {
     text: string;
     options: string[];
     correct: number | string;
+    starterCode?: string;
+    expectedKeywords?: string[];
     explanation?: string;
     difficulty: 'easy' | 'medium' | 'hard';
     points: number;

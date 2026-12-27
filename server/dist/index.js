@@ -27,15 +27,26 @@ const public_1 = __importDefault(require("./routes/public"));
 const app = (0, express_1.default)();
 const PORT = process.env.PORT || 3001;
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
-// Rate limiter: 100 requests per 15 minutes
-const limiter = (0, express_rate_limit_1.default)({
+// General API limiter: high enough for dashboard auto-refresh polling across tabs
+const apiLimiter = (0, express_rate_limit_1.default)({
     windowMs: 15 * 60 * 1000,
-    max: 100,
+    max: 1000,
     standardHeaders: true,
     legacyHeaders: false,
     message: {
         success: false,
         message: 'Too many requests, please try again later.',
+    },
+});
+// Tighter limiter on credential mutation routes to prevent brute-force attempts
+const authLimiter = (0, express_rate_limit_1.default)({
+    windowMs: 15 * 60 * 1000,
+    max: 40,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+        success: false,
+        message: 'Too many authentication attempts, please try again later.',
     },
 });
 // Middleware
@@ -52,7 +63,7 @@ app.use(express_1.default.json({ limit: '10mb' }));
 app.use(express_1.default.urlencoded({ extended: true, limit: '10mb' }));
 app.use('/uploads', express_1.default.static(path_1.default.resolve(process.cwd(), 'uploads')));
 app.use((0, morgan_1.default)('dev'));
-app.use(limiter);
+app.use('/api', apiLimiter);
 // Health check
 app.get('/health', (_req, res) => {
     res.json({
@@ -62,6 +73,10 @@ app.get('/health', (_req, res) => {
     });
 });
 // API Routes
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
+app.use('/api/auth/forgot-password', authLimiter);
+app.use('/api/auth/reset-password', authLimiter);
 app.use('/api/auth', auth_1.default);
 app.use('/api/jobs', jobs_1.default);
 app.use('/api/candidates', candidates_1.default);

@@ -8,6 +8,7 @@ const User_1 = require("../models/User");
 const auth_1 = require("../middleware/auth");
 const errorHandler_1 = require("../middleware/errorHandler");
 const emailService_1 = require("../services/emailService");
+const jobCounters_1 = require("../utils/jobCounters");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware);
 const applySchema = zod_1.z.object({
@@ -58,7 +59,7 @@ router.post('/', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
             },
         ],
     });
-    await Job_1.Job.findByIdAndUpdate(job._id, { $inc: { applicantCount: 1 } });
+    await (0, jobCounters_1.syncJobCounters)(job._id);
     const populated = await Application_1.Application.findById(application._id)
         .populate('jobId', 'title department location type status');
     await (0, emailService_1.notifyUser)({

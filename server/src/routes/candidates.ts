@@ -9,6 +9,7 @@ import { asyncWrapper, CustomError } from '../middleware/errorHandler'
 import { analyzeResume, rankCandidates, hasConfiguredKey } from '../services/aiService'
 import { resolveOrgId } from '../utils/organization'
 import { notifyUser } from '../services/emailService'
+import { syncJobCounters } from '../utils/jobCounters'
 
 const router = Router()
 
@@ -119,6 +120,7 @@ router.post(
       .limit(25)
 
     const results = []
+    const touchedJobIds = new Set<string>()
     for (const app of applications) {
       const cand = app.candidateId as unknown as { _id: string; name: string; email: string } | null
       const job = app.jobId as unknown as {
@@ -196,7 +198,7 @@ router.post(
           changedBy: new mongoose.Types.ObjectId(req.user!.userId),
         })
         if (job?._id) {
-          await Job.findByIdAndUpdate(job._id, { $inc: { screenedCount: 1 } })
+          touchedJobIds.add(String(job._id))
         }
       }
 
@@ -210,6 +212,10 @@ router.post(
         recommendation: analysis.recommendation,
         stage: app.stage,
       })
+    }
+
+    if (touchedJobIds.size > 0) {
+      await Promise.all(Array.from(touchedJobIds).map((id) => syncJobCounters(id)))
     }
 
     res.json({
@@ -477,6 +483,8 @@ router.patch(
     if (!application) {
       throw new CustomError('Application not found', 404)
     }
+
+    await syncJobCounters(application.jobId)
 
     const cand = application.candidateId as unknown as { _id: string; name?: string; email?: string } | null
     const job = application.jobId as unknown as { title?: string } | null

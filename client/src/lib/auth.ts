@@ -1,5 +1,6 @@
 const TOKEN_KEY = 'vh_token'
 const USER_KEY = 'vh_user'
+export const AUTH_CHANGE_EVENT = 'vh_auth_updated'
 
 export interface AuthUser {
   id: string
@@ -13,6 +14,7 @@ export function saveAuth(token: string, user: AuthUser) {
   if (typeof window === 'undefined') return
   localStorage.setItem(TOKEN_KEY, token)
   localStorage.setItem(USER_KEY, JSON.stringify(user))
+  window.dispatchEvent(new Event(AUTH_CHANGE_EVENT))
 }
 
 export function getToken(): string | null {
@@ -35,4 +37,5 @@ export function clearAuth() {
   if (typeof window === 'undefined') return
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
+  window.dispatchEvent(new Event(AUTH_CHANGE_EVENT))
 }

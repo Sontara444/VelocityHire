@@ -1,18 +1,89 @@
 import { Router, Request, Response } from 'express'
+import mongoose from 'mongoose'
 import { z } from 'zod'
 import { Interview } from '../models/Interview'
 import { Application } from '../models/Application'
 import { Job } from '../models/Job'
 import { User } from '../models/User'
-import { authMiddleware, requireRole } from '../middleware/auth'
+import { authMiddleware, requireRole, JwtPayload } from '../middleware/auth'
 import { asyncWrapper, CustomError } from '../middleware/errorHandler'
 import { resolveOrgId } from '../utils/organization'
+import { syncJobCounters } from '../utils/jobCounters'
 import { evaluateInterviewAnswers } from '../services/aiService'
 import { notifyUser } from '../services/emailService'
 
 const router = Router()
 
 router.use(authMiddleware)
+
+const STAGE_RANK: Record<string, number> = {
+  applied: 0,
+  screened: 1,
+  assessment: 2,
+  interview: 3,
+  shortlisted: 4,
+  hired: 5,
+}
+
+async function findAuthorizedInterview(
+  interviewId: string,
+  jwtUser: JwtPayload,
+  populateOptions?: Array<{ path: string; select?: string }>
+) {
+  if (!mongoose.Types.ObjectId.isValid(interviewId)) {
+    throw new CustomError('Interview not found', 404)
+  }
+
+  if (jwtUser.role === 'candidate') {
+    let q = Interview.findOne({ _id: interviewId, candidateId: jwtUser.userId })
+    if (populateOptions) {
+      for (const pop of populateOptions) {
+        q = pop.select ? q.populate(pop.path, pop.select) : q.populate(pop.path)
+      }
+    }
+    const doc = await q
+    if (!doc) throw new CustomError('Interview not found', 404)
+    return doc
+  }
+
+  const organizationId = await resolveOrgId(jwtUser)
+  if (!organizationId) {
+    throw new CustomError('Interview not found', 404)
+  }
+
+  let q = Interview.findById(interviewId)
+  if (populateOptions) {
+    for (const pop of populateOptions) {
+      q = pop.select ? q.populate(pop.path, pop.select) : q.populate(pop.path)
+    }
+  }
+  const doc = await q
+  if (!doc) {
+    throw new CustomError('Interview not found', 404)
+  }
+
+  const rawJobId =
+    doc.jobId && typeof doc.jobId === 'object' && '_id' in (doc.jobId as object)
+      ? (doc.jobId as { _id: unknown })._id
+      : doc.jobId
+  const rawAppId =
+    doc.applicationId &&
+    typeof doc.applicationId === 'object' &&
+    '_id' in (doc.applicationId as object)
+      ? (doc.applicationId as { _id: unknown })._id
+      : doc.applicationId
+
+  const [ownsJob, ownsApp] = await Promise.all([
+    rawJobId ? Job.exists({ _id: rawJobId, organizationId }) : Promise.resolve(null),
+    rawAppId ? Application.exists({ _id: rawAppId, organizationId }) : Promise.resolve(null),
+  ])
+
+  if (!ownsJob && !ownsApp) {
+    throw new CustomError('Interview not found', 404)
+  }
+
+  return doc
+}
 
 async function syncApplicationInterviewScore(
   applicationId: unknown,
@@ -34,6 +105,32 @@ async function syncApplicationInterviewScore(
         : interviewScore,
   }
   await appDoc.save()
+}
+
+async function notifyCandidateForInterview(opts: {
+  candidateId: unknown
+  jobId: unknown
+  titlePrefix: string
+  message: string
+  link: string
+  jobTitle?: string
+}): Promise<void> {
+  const candidateId = String(opts.candidateId)
+  const [cand, job] = await Promise.all([
+    User.findById(candidateId).select('email'),
+    opts.jobTitle
+      ? Promise.resolve({ title: opts.jobTitle })
+      : Job.findById(String(opts.jobId)).select('title'),
+  ])
+
+  await notifyUser({
+    userId: candidateId,
+    type: 'interview',
+    title: `${opts.titlePrefix} — ${job?.title || 'Position'}`,
+    message: opts.message,
+    link: opts.link,
+    emailTo: cand?.email,
+  })
 }
 
 const scheduleSchema = z.object({
@@ -116,7 +213,19 @@ router.get(
         })
       }
       const orgJobIds = await Job.find({ organizationId }).distinct('_id')
-      filter.jobId = jobId ? jobId : { $in: orgJobIds }
+      if (jobId) {
+        const ownsRequestedJob = orgJobIds.some((id) => String(id) === String(jobId))
+        if (!ownsRequestedJob) {
+          return res.json({
+            success: true,
+            data: [],
+            pagination: { page: 1, limit: 20, total: 0, pages: 0 },
+          })
+        }
+        filter.jobId = jobId
+      } else {
+        filter.jobId = { $in: orgJobIds }
+      }
     }
 
     if (status) filter.status = status
@@ -145,6 +254,15 @@ router.get(
   })
 )
 
+const updateInterviewSchema = z.object({
+  type: z.enum(['ai', 'human', 'panel']).optional(),
+  scheduledAt: z.string().optional(),
+  status: z.enum(['scheduled', 'in_progress', 'completed', 'cancelled']).optional(),
+  questions: scheduleSchema.shape.questions.optional(),
+  feedback: z.string().optional(),
+  duration: z.number().optional(),
+})
+
 // POST /api/interviews
 router.post(
   '/',
@@ -153,6 +271,25 @@ router.post(
     const parsed = scheduleSchema.safeParse(req.body)
     if (!parsed.success) {
       throw new CustomError(parsed.error.errors[0].message, 400)
+    }
+
+    const organizationId = await resolveOrgId(req.user!)
+    if (!organizationId) {
+      throw new CustomError('Application not found', 404)
+    }
+
+    const [appDoc, jobDoc] = await Promise.all([
+      Application.findOne({ _id: parsed.data.applicationId, organizationId }),
+      Job.findOne({ _id: parsed.data.jobId, organizationId }).select('title'),
+    ])
+
+    if (
+      !appDoc ||
+      !jobDoc ||
+      String(appDoc.jobId) !== String(jobDoc._id) ||
+      String(appDoc.candidateId) !== String(parsed.data.candidateId)
+    ) {
+      throw new CustomError('Application or job not found in your organization', 404)
     }
 
     const interview = new Interview({
@@ -174,18 +311,15 @@ router.post(
         },
       },
     })
+    await syncJobCounters(jobDoc._id)
 
-    const [cand, job] = await Promise.all([
-      User.findById(parsed.data.candidateId).select('email'),
-      Job.findById(parsed.data.jobId).select('title'),
-    ])
-    await notifyUser({
-      userId: parsed.data.candidateId,
-      type: 'interview',
-      title: `Interview Scheduled — ${job?.title || 'Position'}`,
+    await notifyCandidateForInterview({
+      candidateId: parsed.data.candidateId,
+      jobId: jobDoc._id,
+      jobTitle: jobDoc.title,
+      titlePrefix: 'Interview Scheduled',
       message: `Your ${parsed.data.type.toUpperCase()} interview${interview.scheduledAt ? ` is scheduled for ${interview.scheduledAt.toLocaleString()}` : ' is ready'}.`,
       link: `/candidate/interview/${interview._id}`,
-      emailTo: cand?.email,
     })
 
     res.status(201).json({ success: true, data: interview })
@@ -196,19 +330,11 @@ router.post(
 router.get(
   '/:id',
   asyncWrapper(async (req: Request, res: Response) => {
-    const query: Record<string, unknown> = { _id: req.params.id }
-    if (req.user!.role === 'candidate') {
-      query.candidateId = req.user!.userId
-    }
-
-    const interview = await Interview.findOne(query)
-      .populate('candidateId', 'name email avatar')
-      .populate('jobId', 'title department location')
-      .populate('applicationId')
-
-    if (!interview) {
-      throw new CustomError('Interview not found', 404)
-    }
+    const interview = await findAuthorizedInterview(req.params.id, req.user!, [
+      { path: 'candidateId', select: 'name email avatar' },
+      { path: 'jobId', select: 'title department location' },
+      { path: 'applicationId' },
+    ])
 
     res.json({ success: true, data: interview })
   })
@@ -219,14 +345,38 @@ router.put(
   '/:id',
   requireRole('recruiter', 'admin'),
   asyncWrapper(async (req: Request, res: Response) => {
+    const parsed = updateInterviewSchema.safeParse(req.body)
+    if (!parsed.success) {
+      throw new CustomError(parsed.error.errors[0].message, 400)
+    }
+
+    await findAuthorizedInterview(req.params.id, req.user!)
+
+    const updateData: Record<string, unknown> = { ...parsed.data }
+    if (parsed.data.scheduledAt !== undefined) {
+      updateData.scheduledAt = new Date(parsed.data.scheduledAt)
+    }
+
     const interview = await Interview.findByIdAndUpdate(
       req.params.id,
-      { $set: req.body },
+      { $set: updateData },
       { new: true, runValidators: true }
     )
 
     if (!interview) {
       throw new CustomError('Interview not found', 404)
+    }
+
+    const scheduleChanged =
+      parsed.data.scheduledAt !== undefined || parsed.data.type !== undefined
+    if (scheduleChanged && interview.status !== 'completed' && interview.status !== 'cancelled') {
+      await notifyCandidateForInterview({
+        candidateId: interview.candidateId,
+        jobId: interview.jobId,
+        titlePrefix: 'Interview Rescheduled',
+        message: `Your ${interview.type.toUpperCase()} interview${interview.scheduledAt ? ` has been rescheduled to ${interview.scheduledAt.toLocaleString()}` : ' details have been updated'}.`,
+        link: `/candidate/interview/${interview._id}`,
+      })
     }
 
     res.json({ success: true, data: interview })
@@ -238,6 +388,8 @@ router.delete(
   '/:id',
   requireRole('recruiter', 'admin'),
   asyncWrapper(async (req: Request, res: Response) => {
+    const existing = await findAuthorizedInterview(req.params.id, req.user!)
+
     const interview = await Interview.findByIdAndUpdate(
       req.params.id,
       { $set: { status: 'cancelled' } },
@@ -248,6 +400,16 @@ router.delete(
       throw new CustomError('Interview not found', 404)
     }
 
+    if (existing.status !== 'cancelled') {
+      await notifyCandidateForInterview({
+        candidateId: interview.candidateId,
+        jobId: interview.jobId,
+        titlePrefix: 'Interview Cancelled',
+        message: `Your ${interview.type.toUpperCase()} interview${interview.scheduledAt ? ` scheduled for ${interview.scheduledAt.toLocaleString()}` : ''} has been cancelled.`,
+        link: `/candidate/interview`,
+      })
+    }
+
     res.json({ success: true, message: 'Interview cancelled' })
   })
 )
@@ -256,13 +418,10 @@ router.delete(
 router.post(
   '/:id/start',
   asyncWrapper(async (req: Request, res: Response) => {
-    const query: Record<string, unknown> = { _id: req.params.id }
-    if (req.user!.role === 'candidate') {
-      query.candidateId = req.user!.userId
-    }
+    await findAuthorizedInterview(req.params.id, req.user!)
 
-    const interview = await Interview.findOneAndUpdate(
-      query,
+    const interview = await Interview.findByIdAndUpdate(
+      req.params.id,
       {
         $set: {
           status: 'in_progress',
@@ -292,17 +451,10 @@ router.post(
     const { aiScores, transcriptUrl, recordingUrl, proctoringReport, feedback, duration, answers } =
       parsed.data
 
-    const query: Record<string, unknown> = { _id: req.params.id }
-    if (req.user!.role === 'candidate') {
-      query.candidateId = req.user!.userId
-    }
-
-    const existing = await Interview.findOne(query)
-      .populate('jobId', 'title description skills requirements')
-      .populate('candidateId', 'name')
-    if (!existing) {
-      throw new CustomError('Interview not found', 404)
-    }
+    const existing = await findAuthorizedInterview(req.params.id, req.user!, [
+      { path: 'jobId', select: 'title description skills requirements' },
+      { path: 'candidateId', select: 'name' },
+    ])
 
     const updateData: Record<string, unknown> = {
       status: 'completed',
@@ -389,18 +541,7 @@ router.post(
 router.get(
   '/:id/transcript',
   asyncWrapper(async (req: Request, res: Response) => {
-    const query: Record<string, unknown> = { _id: req.params.id }
-    if (req.user!.role === 'candidate') {
-      query.candidateId = req.user!.userId
-    }
-
-    const interview = await Interview.findOne(query).select(
-      'transcriptUrl questions status completedAt'
-    )
-
-    if (!interview) {
-      throw new CustomError('Interview not found', 404)
-    }
+    const interview = await findAuthorizedInterview(req.params.id, req.user!)
 
     if (interview.status !== 'completed') {
       throw new CustomError('Transcript not available until interview is completed', 400)
@@ -420,7 +561,17 @@ router.get(
 const proctoringActionSchema = z.object({
   status: z.enum(['pending', 'cleared', 'flagged']),
   note: z.string().optional(),
-  advanceStage: z.string().optional(),
+  advanceStage: z
+    .enum([
+      'applied',
+      'screened',
+      'assessment',
+      'interview',
+      'shortlisted',
+      'hired',
+      'rejected',
+    ])
+    .optional(),
 })
 
 // PATCH /api/interviews/:id/proctoring
@@ -432,6 +583,8 @@ router.patch(
     if (!parsed.success) {
       throw new CustomError(parsed.error.errors[0].message, 400)
     }
+
+    await findAuthorizedInterview(req.params.id, req.user!)
 
     const update: Record<string, unknown> = {
       proctoringStatus: parsed.data.status,
@@ -450,20 +603,36 @@ router.patch(
       throw new CustomError('Interview not found', 404)
     }
 
-    if (parsed.data.status === 'cleared' && parsed.data.advanceStage) {
-      await Application.findByIdAndUpdate(interview.applicationId, {
-        $set: { stage: parsed.data.advanceStage },
-        $push: {
-          stageHistory: {
+    let stageUpdated = false
+    let currentStage: string | undefined
+    if (parsed.data.status === 'cleared' && parsed.data.advanceStage && interview.applicationId) {
+      const appDoc = await Application.findById(interview.applicationId)
+      if (appDoc) {
+        currentStage = appDoc.stage
+        const targetRank = STAGE_RANK[parsed.data.advanceStage]
+        const currentRank = STAGE_RANK[appDoc.stage]
+        const isTerminal = appDoc.stage === 'hired' || appDoc.stage === 'rejected'
+        if (
+          !isTerminal &&
+          targetRank !== undefined &&
+          currentRank !== undefined &&
+          targetRank > currentRank
+        ) {
+          appDoc.stage = parsed.data.advanceStage
+          appDoc.stageHistory.push({
             stage: parsed.data.advanceStage,
             changedAt: new Date(),
-            changedBy: req.user!.userId,
-          },
-        },
-      })
+            changedBy: new mongoose.Types.ObjectId(req.user!.userId),
+          })
+          await appDoc.save()
+          await syncJobCounters(appDoc.jobId)
+          stageUpdated = true
+          currentStage = appDoc.stage
+        }
+      }
     }
 
-    res.json({ success: true, data: interview })
+    res.json({ success: true, data: interview, stageUpdated, currentStage })
   })
 )
 
@@ -472,13 +641,7 @@ router.get(
   '/:id/proctoring-report',
   requireRole('recruiter', 'admin'),
   asyncWrapper(async (req: Request, res: Response) => {
-    const interview = await Interview.findById(req.params.id).select(
-      'proctoringReport candidateId jobId completedAt'
-    )
-
-    if (!interview) {
-      throw new CustomError('Interview not found', 404)
-    }
+    const interview = await findAuthorizedInterview(req.params.id, req.user!)
 
     res.json({
       success: true,
@@ -497,13 +660,10 @@ router.post(
   '/:id/ai-evaluate',
   requireRole('recruiter', 'admin'),
   asyncWrapper(async (req: Request, res: Response) => {
-    const interview = await Interview.findById(req.params.id)
-      .populate('jobId', 'title description skills requirements')
-      .populate('candidateId', 'name')
-
-    if (!interview) {
-      throw new CustomError('Interview not found', 404)
-    }
+    const interview = await findAuthorizedInterview(req.params.id, req.user!, [
+      { path: 'jobId', select: 'title description skills requirements' },
+      { path: 'candidateId', select: 'name' },
+    ])
 
     const job = interview.jobId as unknown as {
       title?: string

@@ -6,8 +6,27 @@ import { authMiddleware, requireRole } from '../middleware/auth'
 import { asyncWrapper, CustomError } from '../middleware/errorHandler'
 import { generateJobDescription } from '../services/aiService'
 import { resolveOrgId } from '../utils/organization'
+import { getJobStageCounts } from '../utils/jobCounters'
 
 const router = Router()
+
+type JobRow = InstanceType<typeof Job>
+
+async function enrichJobsWithCounts(jobs: JobRow[]) {
+  if (jobs.length === 0) return jobs
+  const countsByJob = await getJobStageCounts(jobs.map((j) => j._id))
+  return jobs.map((job) => {
+    const counts = countsByJob.get(String(job._id))
+    return counts
+      ? {
+          ...job.toObject(),
+          applicantCount: counts.applicantCount,
+          screenedCount: counts.screenedCount,
+          shortlistedCount: counts.shortlistedCount,
+        }
+      : job
+  })
+}
 
 // GET /api/jobs/public — open active jobs for candidates
 router.get(
@@ -147,9 +166,11 @@ router.get(
       Job.countDocuments(filter),
     ])
 
+    const enrichedJobs = await enrichJobsWithCounts(jobs)
+
     res.json({
       success: true,
-      data: jobs,
+      data: enrichedJobs,
       pagination: {
         page: pageNum,
         limit: limitNum,
@@ -202,7 +223,9 @@ router.get(
       throw new CustomError('Job not found', 404)
     }
 
-    res.json({ success: true, data: job })
+    const [data] = await enrichJobsWithCounts([job])
+
+    res.json({ success: true, data })
   })
 )
 
@@ -229,7 +252,9 @@ router.put(
       throw new CustomError('Job not found', 404)
     }
 
-    res.json({ success: true, data: job })
+    const [data] = await enrichJobsWithCounts([job])
+
+    res.json({ success: true, data })
   })
 )
 

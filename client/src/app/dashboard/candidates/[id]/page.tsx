@@ -683,10 +683,10 @@ export default function CandidateProfilePage({ params }: { params: { id: string 
   const scores = report.scores
 
   return (
-    <div className="bg-[#FAF8F5] min-h-full flex items-start">
+    <div className="bg-[#FAF8F5] min-h-full flex flex-col lg:flex-row lg:items-start">
 
       {/* ── Left Sidebar ── */}
-      <div className="bg-white border-r border-[#E8E4DD] w-80 flex-shrink-0 sticky top-0 h-screen overflow-y-auto p-6">
+      <div className="bg-white border-b lg:border-b-0 lg:border-r border-[#E8E4DD] w-full lg:w-80 flex-shrink-0 lg:sticky lg:top-0 lg:h-screen overflow-y-auto p-6">
         <Link href="/dashboard/candidates" className="flex items-center gap-1 text-[#6B6B6B] text-sm hover:text-[#1C1C1C] transition-colors mb-6 cursor-pointer">
           <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />Back to Pipeline
         </Link>

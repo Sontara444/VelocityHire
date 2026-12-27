@@ -1,12 +1,13 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { Zap, Menu, X, Bell, ChevronDown, User, LogOut } from 'lucide-react'
-import { getUser, getToken, clearAuth, type AuthUser } from '@/lib/auth'
+import { getUser, getToken, clearAuth, AUTH_CHANGE_EVENT, type AuthUser } from '@/lib/auth'
 import { apiFetch } from '@/lib/api'
 import { useAutoRefresh } from '@/lib/useAutoRefresh'
+import { useClickOutside } from '@/lib/useClickOutside'
 
 const NAV_LINKS = [
   { label: 'Dashboard',   href: '/candidate'              },
@@ -30,6 +31,13 @@ export default function CandidateLayout({ children }: CandidateLayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [dropdownOpen, setDropdownOpen]     = useState(false)
   const [notifOpen, setNotifOpen]           = useState(false)
+  const notifRef = useRef<HTMLDivElement>(null)
+  const dropdownRef = useRef<HTMLDivElement>(null)
+
+  const closeNotif = useCallback(() => setNotifOpen(false), [])
+  const closeDropdown = useCallback(() => setDropdownOpen(false), [])
+  useClickOutside(notifRef, closeNotif, notifOpen)
+  useClickOutside(dropdownRef, closeDropdown, dropdownOpen)
   const [user, setUser] = useState<AuthUser | null>(null)
   const [authorized, setAuthorized] = useState(false)
   const [notifications, setNotifications] = useState<Array<{
@@ -57,6 +65,14 @@ export default function CandidateLayout({ children }: CandidateLayoutProps) {
     }
     setUser(storedUser)
     setAuthorized(true)
+
+    const syncUser = () => setUser(getUser())
+    window.addEventListener(AUTH_CHANGE_EVENT, syncUser)
+    window.addEventListener('storage', syncUser)
+    return () => {
+      window.removeEventListener(AUTH_CHANGE_EVENT, syncUser)
+      window.removeEventListener('storage', syncUser)
+    }
   }, [router])
 
   const refreshNotifications = useCallback(() => {
@@ -155,66 +171,68 @@ export default function CandidateLayout({ children }: CandidateLayoutProps) {
 
           {/* Right controls */}
           <div className="flex items-center gap-2 relative">
-            <button
-              onClick={handleToggleNotifications}
-              className="relative w-8 h-8 rounded-lg hover:bg-[#F5F3EF] flex items-center justify-center text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors duration-150 cursor-pointer"
-              aria-label="Notifications"
-            >
-              <Bell size={16} strokeWidth={1.5} />
-              {unreadCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#0F766E] text-white text-[10px] font-semibold flex items-center justify-center leading-none">
-                  {unreadCount > 9 ? '9+' : unreadCount}
-                </span>
-              )}
-            </button>
-            {notifOpen && (
-              <div className="absolute right-10 top-full mt-2 w-80 bg-white border border-[#E8E4DD] rounded-xl shadow-lg z-50 overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-[#E8E4DD] flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#1C1C1C]">
-                    Notifications{unreadCount > 0 ? ` (${unreadCount})` : ''}
+            <div ref={notifRef} className="relative">
+              <button
+                onClick={handleToggleNotifications}
+                className="relative w-8 h-8 rounded-lg hover:bg-[#F5F3EF] flex items-center justify-center text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors duration-150 cursor-pointer"
+                aria-label="Notifications"
+              >
+                <Bell size={16} strokeWidth={1.5} />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#0F766E] text-white text-[10px] font-semibold flex items-center justify-center leading-none">
+                    {unreadCount > 9 ? '9+' : unreadCount}
                   </span>
-                  <div className="flex items-center gap-2.5">
-                    {unreadCount > 0 && (
+                )}
+              </button>
+              {notifOpen && (
+                <div className="absolute right-0 top-full mt-2 w-80 bg-white border border-[#E8E4DD] rounded-xl shadow-lg z-50 overflow-hidden">
+                  <div className="px-4 py-2.5 border-b border-[#E8E4DD] flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#1C1C1C]">
+                      Notifications{unreadCount > 0 ? ` (${unreadCount})` : ''}
+                    </span>
+                    <div className="flex items-center gap-2.5">
+                      {unreadCount > 0 && (
+                        <button
+                          onClick={handleMarkAllRead}
+                          className="text-[11px] font-medium text-[#0F766E] hover:underline cursor-pointer"
+                        >
+                          Mark all read
+                        </button>
+                      )}
                       <button
-                        onClick={handleMarkAllRead}
-                        className="text-[11px] font-medium text-[#0F766E] hover:underline cursor-pointer"
+                        onClick={() => setNotifOpen(false)}
+                        className="text-[11px] text-[#6B6B6B] hover:text-[#1C1C1C] cursor-pointer"
                       >
-                        Mark all read
+                        Close
                       </button>
-                    )}
-                    <button
-                      onClick={() => setNotifOpen(false)}
-                      className="text-[11px] text-[#6B6B6B] hover:text-[#1C1C1C] cursor-pointer"
-                    >
-                      Close
-                    </button>
+                    </div>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-[#F5F3EF]">
+                    {notifications.length === 0 ? (
+                      <p className="px-4 py-6 text-xs text-[#9CA3AF] text-center">No notifications yet</p>
+                    ) : notifications.map(n => (
+                      <Link
+                        key={n._id}
+                        href={n.link || '/candidate'}
+                        onClick={() => handleMarkNotificationRead(n._id, n.read)}
+                        className={`block px-4 py-2.5 hover:bg-[#FAF8F5] transition-colors ${n.read ? 'bg-white' : 'bg-[#F0FDFA]/50'}`}
+                      >
+                        <div className="flex items-start gap-2">
+                          {!n.read && <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#0F766E] shrink-0" />}
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs text-[#1C1C1C] font-medium truncate">{n.title}</p>
+                            <p className="text-[11px] text-[#6B6B6B] line-clamp-2 mt-0.5">{n.message}</p>
+                          </div>
+                        </div>
+                      </Link>
+                    ))}
                   </div>
                 </div>
-                <div className="max-h-72 overflow-y-auto divide-y divide-[#F5F3EF]">
-                  {notifications.length === 0 ? (
-                    <p className="px-4 py-6 text-xs text-[#9CA3AF] text-center">No notifications yet</p>
-                  ) : notifications.map(n => (
-                    <Link
-                      key={n._id}
-                      href={n.link || '/candidate'}
-                      onClick={() => handleMarkNotificationRead(n._id, n.read)}
-                      className={`block px-4 py-2.5 hover:bg-[#FAF8F5] transition-colors ${n.read ? 'bg-white' : 'bg-[#F0FDFA]/50'}`}
-                    >
-                      <div className="flex items-start gap-2">
-                        {!n.read && <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#0F766E] shrink-0" />}
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs text-[#1C1C1C] font-medium truncate">{n.title}</p>
-                          <p className="text-[11px] text-[#6B6B6B] line-clamp-2 mt-0.5">{n.message}</p>
-                        </div>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
-              </div>
-            )}
+              )}
+            </div>
 
             {/* Avatar + dropdown */}
-            <div className="relative hidden md:block">
+            <div ref={dropdownRef} className="relative hidden md:block">
               <button
                 onClick={() => setDropdownOpen(p => !p)}
                 className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#F5F3EF] transition-colors duration-150 cursor-pointer"

@@ -192,7 +192,7 @@ const updateMeSchema = zod_1.z.object({
         .optional(),
 });
 const changePasswordSchema = zod_1.z.object({
-    currentPassword: zod_1.z.string().min(1),
+    currentPassword: zod_1.z.string().optional(),
     newPassword: zod_1.z.string().min(8, 'New password must be at least 8 characters'),
 });
 const forgotPasswordSchema = zod_1.z.object({
@@ -252,13 +252,19 @@ router.put('/password', auth_1.authMiddleware, (0, errorHandler_1.asyncWrapper)(
     const user = await User_1.User.findById(req.user.userId).select('+password');
     if (!user)
         throw new errorHandler_1.CustomError('User not found', 404);
-    const isMatch = await user.comparePassword(parsed.data.currentPassword);
-    if (!isMatch) {
-        throw new errorHandler_1.CustomError('Current password is incorrect', 400);
+    if (user.authProvider !== 'google') {
+        if (!parsed.data.currentPassword) {
+            throw new errorHandler_1.CustomError('Current password is required', 400);
+        }
+        const isMatch = await user.comparePassword(parsed.data.currentPassword);
+        if (!isMatch) {
+            throw new errorHandler_1.CustomError('Current password is incorrect', 400);
+        }
     }
     user.password = parsed.data.newPassword;
+    user.authProvider = 'local';
     await user.save();
-    res.json({ success: true, message: 'Password updated successfully' });
+    res.json({ success: true, message: 'Password updated successfully', authProvider: 'local' });
 }));
 // POST /api/auth/deactivate
 router.post('/deactivate', auth_1.authMiddleware, (0, errorHandler_1.asyncWrapper)(async (req, res) => {
@@ -309,6 +315,7 @@ router.post('/reset-password', (0, errorHandler_1.asyncWrapper)(async (req, res)
         throw new errorHandler_1.CustomError('Invalid or expired password reset token', 400);
     }
     user.password = parsed.data.newPassword;
+    user.authProvider = 'local';
     user.resetPasswordToken = undefined;
     user.resetPasswordExpires = undefined;
     await user.save();

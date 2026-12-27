@@ -14,6 +14,7 @@ const errorHandler_1 = require("../middleware/errorHandler");
 const aiService_1 = require("../services/aiService");
 const organization_1 = require("../utils/organization");
 const emailService_1 = require("../services/emailService");
+const jobCounters_1 = require("../utils/jobCounters");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware);
 router.use((0, auth_1.requireRole)('recruiter', 'admin'));
@@ -98,6 +99,7 @@ router.post('/ai-screen', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
         .populate('jobId', 'title description requirements skills aiConfig')
         .limit(25);
     const results = [];
+    const touchedJobIds = new Set();
     for (const app of applications) {
         const cand = app.candidateId;
         const job = app.jobId;
@@ -155,7 +157,7 @@ router.post('/ai-screen', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
                 changedBy: new mongoose_1.default.Types.ObjectId(req.user.userId),
             });
             if (job?._id) {
-                await Job_1.Job.findByIdAndUpdate(job._id, { $inc: { screenedCount: 1 } });
+                touchedJobIds.add(String(job._id));
             }
         }
         await app.save();
@@ -168,6 +170,9 @@ router.post('/ai-screen', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
             recommendation: analysis.recommendation,
             stage: app.stage,
         });
+    }
+    if (touchedJobIds.size > 0) {
+        await Promise.all(Array.from(touchedJobIds).map((id) => (0, jobCounters_1.syncJobCounters)(id)));
     }
     res.json({
         success: true,
@@ -381,6 +386,7 @@ router.patch('/:id/stage', (0, errorHandler_1.asyncWrapper)(async (req, res) => 
     if (!application) {
         throw new errorHandler_1.CustomError('Application not found', 404);
     }
+    await (0, jobCounters_1.syncJobCounters)(application.jobId);
     const cand = application.candidateId;
     const job = application.jobId;
     if (cand?._id) {

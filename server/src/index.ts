@@ -27,15 +27,27 @@ const app = express()
 const PORT = process.env.PORT || 3001
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000'
 
-// Rate limiter: 100 requests per 15 minutes
-const limiter = rateLimit({
+// General API limiter: high enough for dashboard auto-refresh polling across tabs
+const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  max: 1000,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
     success: false,
     message: 'Too many requests, please try again later.',
+  },
+})
+
+// Tighter limiter on credential mutation routes to prevent brute-force attempts
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many authentication attempts, please try again later.',
   },
 })
 
@@ -57,7 +69,7 @@ app.use(express.json({ limit: '10mb' }))
 app.use(express.urlencoded({ extended: true, limit: '10mb' }))
 app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')))
 app.use(morgan('dev'))
-app.use(limiter)
+app.use('/api', apiLimiter)
 
 // Health check
 app.get('/health', (_req: Request, res: Response) => {
@@ -69,6 +81,10 @@ app.get('/health', (_req: Request, res: Response) => {
 })
 
 // API Routes
+app.use('/api/auth/login', authLimiter)
+app.use('/api/auth/register', authLimiter)
+app.use('/api/auth/forgot-password', authLimiter)
+app.use('/api/auth/reset-password', authLimiter)
 app.use('/api/auth', authRoutes)
 app.use('/api/jobs', jobRoutes)
 app.use('/api/candidates', candidateRoutes)

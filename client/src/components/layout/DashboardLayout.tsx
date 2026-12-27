@@ -1,15 +1,16 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
   LayoutDashboard, Users, Briefcase, ClipboardCheck, Video, BarChart3,
-  Settings, Zap, Bell, Search, ChevronDown, LogOut,
+  Settings, Zap, Bell, Search, ChevronDown, LogOut, Menu, X,
 } from 'lucide-react'
-import { getUser, getToken, clearAuth, type AuthUser } from '@/lib/auth'
+import { getUser, getToken, clearAuth, AUTH_CHANGE_EVENT, type AuthUser } from '@/lib/auth'
 import { apiFetch } from '@/lib/api'
 import { useAutoRefresh } from '@/lib/useAutoRefresh'
+import { useClickOutside } from '@/lib/useClickOutside'
 import { applyAppearanceToDom, loadAppearancePrefs, saveAppearancePrefs, type AppearancePrefs } from '@/lib/preferences'
 
 const NAV_ITEMS = [
@@ -38,6 +39,14 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const [authorized, setAuthorized] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const userMenuRef = useRef<HTMLDivElement>(null)
+  const notifRef = useRef<HTMLDivElement>(null)
+
+  const closeUserMenu = useCallback(() => setUserMenuOpen(false), [])
+  const closeNotif = useCallback(() => setNotifOpen(false), [])
+  useClickOutside(userMenuRef, closeUserMenu, userMenuOpen)
+  useClickOutside(notifRef, closeNotif, notifOpen)
   const [notifications, setNotifications] = useState<Array<{
     _id: string
     type: string
@@ -64,6 +73,14 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     setUser(storedUser)
     setAuthorized(true)
     applyAppearanceToDom(loadAppearancePrefs())
+
+    const syncUser = () => setUser(getUser())
+    window.addEventListener(AUTH_CHANGE_EVENT, syncUser)
+    window.addEventListener('storage', syncUser)
+    return () => {
+      window.removeEventListener(AUTH_CHANGE_EVENT, syncUser)
+      window.removeEventListener('storage', syncUser)
+    }
   }, [router])
 
   useEffect(() => {
@@ -137,16 +154,36 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
   return (
     <div className="dashboard-shell flex h-screen overflow-hidden bg-[#FAF8F5]">
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 bg-black/25 z-40 md:hidden"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
       {/* SIDEBAR */}
-      <aside className="w-[220px] flex-shrink-0 bg-white border-r border-[#E8E4DD] flex flex-col">
+      <aside
+        className={[
+          'fixed inset-y-0 left-0 z-50 w-[220px] flex-shrink-0 bg-white border-r border-[#E8E4DD] flex flex-col transition-transform duration-200 md:static md:translate-x-0',
+          mobileNavOpen ? 'translate-x-0' : '-translate-x-full',
+        ].join(' ')}
+      >
         {/* Logo */}
-        <div className="h-14 flex items-center px-5 border-b border-[#E8E4DD] flex-shrink-0">
+        <div className="h-14 flex items-center justify-between px-5 border-b border-[#E8E4DD] flex-shrink-0">
           <Link href="/" className="flex items-center gap-2 hover:opacity-85 transition-opacity cursor-pointer">
             <div className="w-7 h-7 bg-[#0F766E] rounded-lg flex items-center justify-center flex-shrink-0">
               <Zap size={14} strokeWidth={1.5} className="text-white" />
             </div>
             <span className="text-sm font-semibold text-[#1C1C1C] tracking-tight">VelocityHire</span>
           </Link>
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(false)}
+            className="md:hidden p-1 rounded-lg text-[#6B6B6B] hover:bg-[#F5F3EF] cursor-pointer"
+            aria-label="Close navigation"
+          >
+            <X size={16} strokeWidth={1.5} />
+          </button>
         </div>
 
         {/* Navigation */}
@@ -160,6 +197,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
               <Link
                 key={item.href}
                 href={item.href}
+                onClick={() => setMobileNavOpen(false)}
                 className={[
                   'flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors duration-150 cursor-pointer',
                   isActive
@@ -175,7 +213,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         </nav>
 
         {/* User */}
-        <div className="px-3 py-3 border-t border-[#E8E4DD] flex-shrink-0 relative">
+        <div ref={userMenuRef} className="px-3 py-3 border-t border-[#E8E4DD] flex-shrink-0 relative">
           <button
             onClick={() => setUserMenuOpen(p => !p)}
             className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[#F5F3EF] cursor-pointer transition-colors duration-150"
@@ -215,21 +253,31 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
       {/* MAIN */}
       <div className="flex-1 flex flex-col overflow-hidden">
         {/* Header */}
-        <header className="h-14 bg-white border-b border-[#E8E4DD] flex items-center justify-between px-6 flex-shrink-0">
-          <form
-            onSubmit={handleSearchSubmit}
-            className="flex items-center gap-2 bg-[#F5F3EF] border border-[#E8E4DD] rounded-lg px-3 py-1.5 w-64 focus-within:ring-2 focus-within:ring-[#0F766E]/20 focus-within:border-[#0F766E] transition-all duration-150"
-          >
-            <Search size={14} strokeWidth={1.5} className="text-[#6B6B6B] flex-shrink-0" />
-            <input
-              type="text"
-              placeholder="Search candidates, jobs..."
-              value={searchValue}
-              onChange={e => setSearchValue(e.target.value)}
-              className="bg-transparent text-sm text-[#1C1C1C] placeholder-[#9CA3AF] outline-none w-full"
-            />
-          </form>
-          <div className="flex items-center gap-2 relative">
+        <header className="h-14 bg-white border-b border-[#E8E4DD] flex items-center justify-between gap-3 px-4 md:px-6 flex-shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              className="md:hidden w-8 h-8 rounded-lg hover:bg-[#F5F3EF] flex items-center justify-center text-[#6B6B6B] cursor-pointer flex-shrink-0"
+              aria-label="Open navigation"
+            >
+              <Menu size={18} strokeWidth={1.5} />
+            </button>
+            <form
+              onSubmit={handleSearchSubmit}
+              className="flex items-center gap-2 bg-[#F5F3EF] border border-[#E8E4DD] rounded-lg px-3 py-1.5 w-44 sm:w-64 focus-within:ring-2 focus-within:ring-[#0F766E]/20 focus-within:border-[#0F766E] transition-all duration-150"
+            >
+              <Search size={14} strokeWidth={1.5} className="text-[#6B6B6B] flex-shrink-0" />
+              <input
+                type="text"
+                placeholder="Search candidates, jobs..."
+                value={searchValue}
+                onChange={e => setSearchValue(e.target.value)}
+                className="bg-transparent text-sm text-[#1C1C1C] placeholder-[#9CA3AF] outline-none w-full"
+              />
+            </form>
+          </div>
+          <div ref={notifRef} className="flex items-center gap-2 relative">
             <button
               onClick={handleToggleNotifications}
               className="relative w-8 h-8 rounded-lg hover:bg-[#F5F3EF] flex items-center justify-center text-[#6B6B6B] hover:text-[#1C1C1C] transition-colors duration-150 cursor-pointer"

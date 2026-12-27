@@ -1,13 +1,18 @@
 import { Router, Request, Response } from 'express'
+import mongoose from 'mongoose'
 import { z } from 'zod'
 import { v4 as uuidv4 } from 'uuid'
 import { Assessment } from '../models/Assessment'
 import { Application } from '../models/Application'
 import { authMiddleware, requireRole } from '../middleware/auth'
 import { asyncWrapper, CustomError } from '../middleware/errorHandler'
-import { generateQuestions, hasConfiguredKey } from '../services/aiService'
+import {
+  generateQuestions,
+  gradeOpenAssessmentAnswer,
+} from '../services/aiService'
 import { resolveOrgId } from '../utils/organization'
 import { notifyUser } from '../services/emailService'
+import { syncJobCounters } from '../utils/jobCounters'
 
 const router = Router()
 
@@ -16,7 +21,9 @@ router.use(authMiddleware)
 const questionSchema = z.object({
   text: z.string().min(1),
   options: z.array(z.string()).default([]),
-  correct: z.union([z.number(), z.string()]),
+  correct: z.union([z.number(), z.string()]).default(''),
+  starterCode: z.string().optional(),
+  expectedKeywords: z.array(z.string()).default([]),
   explanation: z.string().optional(),
   difficulty: z.enum(['easy', 'medium', 'hard']).default('medium'),
   points: z.number().default(1),
@@ -108,7 +115,7 @@ const generateQuestionsSchema = z.object({
   jobTitle: z.string().min(1),
   skills: z.array(z.string()).default([]),
   count: z.number().min(1).max(20).default(5),
-  type: z.enum(['mcq', 'aptitude', 'behavioral']).default('mcq'),
+  type: z.enum(['mcq', 'aptitude', 'behavioral', 'coding']).default('mcq'),
 })
 
 // POST /api/assessments/generate
@@ -122,35 +129,8 @@ router.post(
     }
 
     const { jobTitle, skills, count, type } = parsed.data
-    const skillLabel = skills[0] || jobTitle
-
-    const buildFallbackQuestions = () =>
-      Array.from({ length: count }, (_, idx) => ({
-        id: uuidv4(),
-        text: `(${skillLabel}) Question ${idx + 1}: Which practice best supports scalability and maintainability for a ${jobTitle}?`,
-        options: [
-          'Clear modular architecture with automated tests',
-          'Skipping code reviews to move faster',
-          'Hardcoding environment configuration values',
-          'Ignoring error handling in production paths',
-        ],
-        correct: 0,
-        explanation: 'Modular design, automated tests, and proper error handling keep systems reliable.',
-        difficulty: (idx % 3 === 0 ? 'easy' : idx % 3 === 1 ? 'medium' : 'hard') as 'easy' | 'medium' | 'hard',
-        points: 10,
-        tags: skills.length > 0 ? skills.slice(0, 3) : [jobTitle],
-      }))
-
-    if (!hasConfiguredKey('GOOGLE_AI_API_KEY')) {
-      return res.json({ success: true, data: buildFallbackQuestions() })
-    }
-
-    try {
-      const questions = await generateQuestions(jobTitle, skills, count, type)
-      res.json({ success: true, data: questions })
-    } catch {
-      res.json({ success: true, data: buildFallbackQuestions() })
-    }
+    const questions = await generateQuestions(jobTitle, skills, count, type)
+    res.json({ success: true, data: questions })
   })
 )
 
@@ -409,6 +389,8 @@ router.post(
       throw new CustomError('Application not found', 404)
     }
 
+    await syncJobCounters(application.jobId)
+
     const cand = application.candidateId as unknown as { _id: string; email?: string } | null
     if (cand?._id) {
       await notifyUser({
@@ -448,12 +430,34 @@ router.get(
       }
       const ownershipOr: Record<string, unknown>[] = [{ assessmentId: assessment._id }]
       if (assessment.jobId) ownershipOr.push({ jobId: assessment.jobId })
-      const hasApp = await Application.exists({
-        candidateId: req.user!.userId,
-        $or: ownershipOr,
-      })
-      if (!hasApp) {
-        throw new CustomError('Assessment not assigned to you', 403)
+      const reqAppId =
+        typeof req.query.applicationId === 'string' && req.query.applicationId.trim()
+          ? req.query.applicationId.trim()
+          : undefined
+
+      if (reqAppId) {
+        if (!mongoose.Types.ObjectId.isValid(reqAppId)) {
+          throw new CustomError('Assessment not assigned to you', 403)
+        }
+        const appDoc = await Application.findOne({
+          _id: reqAppId,
+          candidateId: req.user!.userId,
+          $or: ownershipOr,
+        }).select('scores')
+        if (!appDoc) {
+          throw new CustomError('Assessment not assigned to you', 403)
+        }
+        if (appDoc.scores?.assessment !== undefined && appDoc.scores?.assessment !== null) {
+          throw new CustomError('Assessment has already been submitted for this application', 409)
+        }
+      } else {
+        const hasApp = await Application.exists({
+          candidateId: req.user!.userId,
+          $or: ownershipOr,
+        })
+        if (!hasApp) {
+          throw new CustomError('Assessment not assigned to you', 403)
+        }
       }
     } else {
       const orgId = await resolveOrgId(req.user!)
@@ -509,18 +513,22 @@ router.post(
       throw new CustomError('Assessment not found', 404)
     }
 
+    let appDoc: InstanceType<typeof Application> | null = null
     if (req.user!.role === 'candidate') {
       if (assessment.dueDate && new Date(assessment.dueDate) < new Date()) {
         throw new CustomError('This assessment has expired', 410)
       }
+      if (!mongoose.Types.ObjectId.isValid(applicationId)) {
+        throw new CustomError('Valid applicationId is required', 400)
+      }
       const ownershipOr: Record<string, unknown>[] = [{ assessmentId: assessment._id }]
       if (assessment.jobId) ownershipOr.push({ jobId: assessment.jobId })
-      const ownedApp = await Application.findOne({
+      appDoc = await Application.findOne({
         _id: applicationId,
         candidateId: req.user!.userId,
         $or: ownershipOr,
       })
-      if (!ownedApp) {
+      if (!appDoc) {
         throw new CustomError('Application not found for this assessment', 403)
       }
     } else {
@@ -528,22 +536,47 @@ router.post(
       if (!orgId || String(assessment.organizationId) !== orgId) {
         throw new CustomError('Assessment not found', 404)
       }
+      if (mongoose.Types.ObjectId.isValid(applicationId)) {
+        appDoc = await Application.findOne({
+          _id: applicationId,
+          organizationId: orgId,
+        })
+      }
+    }
+
+    if (appDoc && appDoc.scores?.assessment !== undefined && appDoc.scores?.assessment !== null) {
+      throw new CustomError('Assessment has already been submitted for this application', 409)
     }
 
     let earnedPoints = 0
     const breakdown = assessment.questions.map((question) => {
       const submitted = answers.find((a) => a.questionId === question.id)
-      const isCorrect =
-        submitted !== undefined &&
-        String(submitted.answer) === String(question.correct)
-      if (isCorrect) earnedPoints += question.points
+      let isCorrect = false
+      let pts = 0
+
+      if ((question.options ?? []).length > 0) {
+        isCorrect =
+          submitted !== undefined &&
+          String(submitted.answer) === String(question.correct)
+        pts = isCorrect ? question.points : 0
+      } else {
+        const graded = gradeOpenAssessmentAnswer(
+          question,
+          submitted?.answer,
+          assessment.type === 'coding'
+        )
+        isCorrect = graded.isCorrect
+        pts = graded.earnedPoints
+      }
+
+      earnedPoints += pts
       return {
         questionId: question.id,
         question: question.text,
         submitted: submitted?.answer,
         correct: question.correct,
         isCorrect,
-        points: isCorrect ? question.points : 0,
+        points: pts,
         explanation: question.explanation,
       }
     })
@@ -552,7 +585,6 @@ router.post(
     const scorePercent = Math.round((earnedPoints / totalPoints) * 100)
     const passed = scorePercent >= assessment.passingScore
 
-    const appDoc = await Application.findById(applicationId)
     if (appDoc) {
       const parts = [appDoc.scores?.resume, scorePercent, appDoc.scores?.interview].filter(
         (n): n is number => typeof n === 'number' && n > 0

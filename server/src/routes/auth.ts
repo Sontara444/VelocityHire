@@ -258,7 +258,7 @@ const updateMeSchema = z.object({
 })
 
 const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1),
+  currentPassword: z.string().optional(),
   newPassword: z.string().min(8, 'New password must be at least 8 characters'),
 })
 
@@ -327,15 +327,21 @@ router.put(
     const user = await User.findById(req.user!.userId).select('+password')
     if (!user) throw new CustomError('User not found', 404)
 
-    const isMatch = await user.comparePassword(parsed.data.currentPassword)
-    if (!isMatch) {
-      throw new CustomError('Current password is incorrect', 400)
+    if (user.authProvider !== 'google') {
+      if (!parsed.data.currentPassword) {
+        throw new CustomError('Current password is required', 400)
+      }
+      const isMatch = await user.comparePassword(parsed.data.currentPassword)
+      if (!isMatch) {
+        throw new CustomError('Current password is incorrect', 400)
+      }
     }
 
     user.password = parsed.data.newPassword
+    user.authProvider = 'local'
     await user.save()
 
-    res.json({ success: true, message: 'Password updated successfully' })
+    res.json({ success: true, message: 'Password updated successfully', authProvider: 'local' })
   })
 )
 
@@ -411,6 +417,7 @@ router.post(
     }
 
     user.password = parsed.data.newPassword
+    user.authProvider = 'local'
     user.resetPasswordToken = undefined
     user.resetPasswordExpires = undefined
     await user.save()

@@ -16,6 +16,7 @@ interface ApiUser {
   name: string
   email: string
   role: 'recruiter' | 'candidate' | 'admin'
+  authProvider?: 'local' | 'google'
   avatar?: string
   headline?: string
   skills?: string[]
@@ -184,11 +185,17 @@ export default function ProfilePage() {
     }
   }
 
+  const isGoogleOnly = user?.authProvider === 'google'
+
   const handleChangePassword = async () => {
     setPwError('')
     setPwSaved(false)
-    if (!currentPassword || newPassword.length < 8) {
-      setPwError('Enter current password and a new password of at least 8 characters.')
+    if ((!isGoogleOnly && !currentPassword) || newPassword.length < 8) {
+      setPwError(
+        isGoogleOnly
+          ? 'Enter a new password of at least 8 characters.'
+          : 'Enter current password and a new password of at least 8 characters.'
+      )
       return
     }
     if (newPassword !== confirmPassword) {
@@ -199,11 +206,15 @@ export default function ProfilePage() {
     try {
       await apiFetch('/api/auth/password', {
         method: 'PUT',
-        body: JSON.stringify({ currentPassword, newPassword }),
+        body: JSON.stringify({
+          ...(isGoogleOnly ? {} : { currentPassword }),
+          newPassword,
+        }),
       })
       setCurrentPassword('')
       setNewPassword('')
       setConfirmPassword('')
+      setUser(prev => (prev ? { ...prev, authProvider: 'local' } : prev))
       setPwSaved(true)
       setTimeout(() => setPwSaved(false), 3000)
     } catch (e) {
@@ -525,18 +536,24 @@ export default function ProfilePage() {
           {/* Password section */}
           <div className="bg-white border border-[#E8E4DD] rounded-xl p-6 shadow-sm">
             <h2 className="text-base font-semibold text-[#1C1C1C] mb-1">Password &amp; Security</h2>
-            <p className="text-sm text-[#6B6B6B] mb-4">Keep your account secure with a strong password</p>
+            <p className="text-sm text-[#6B6B6B] mb-4">
+              {isGoogleOnly
+                ? 'Signed in with Google — set a local password if you also want to sign in with email'
+                : 'Keep your account secure with a strong password'}
+            </p>
             <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-[#6B6B6B] uppercase tracking-wide mb-1.5">Current Password</label>
-                <input
-                  type="password"
-                  value={currentPassword}
-                  onChange={e => setCurrentPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2.5 text-sm text-[#1C1C1C]"
-                />
-              </div>
+              {!isGoogleOnly && (
+                <div>
+                  <label className="block text-xs font-medium text-[#6B6B6B] uppercase tracking-wide mb-1.5">Current Password</label>
+                  <input
+                    type="password"
+                    value={currentPassword}
+                    onChange={e => setCurrentPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2.5 text-sm text-[#1C1C1C]"
+                  />
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-[#6B6B6B] uppercase tracking-wide mb-1.5">New Password</label>
@@ -571,10 +588,10 @@ export default function ProfilePage() {
               )}
               <button
                 onClick={handleChangePassword}
-                disabled={pwSaving || !currentPassword || newPassword.length < 8}
+                disabled={pwSaving || (!isGoogleOnly && !currentPassword) || newPassword.length < 8}
                 className="bg-[#0F766E] hover:bg-[#115E59] text-white px-4 py-2 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {pwSaving ? 'Updating…' : 'Update Password'}
+                {pwSaving ? 'Updating…' : isGoogleOnly ? 'Set Password' : 'Update Password'}
               </button>
             </div>
           </div>

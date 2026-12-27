@@ -5,6 +5,8 @@ export interface IQuestion {
   text: string
   options: string[]
   correct: number | string
+  starterCode?: string
+  expectedKeywords?: string[]
   explanation?: string
   difficulty: 'easy' | 'medium' | 'hard'
   points: number
@@ -36,6 +38,8 @@ const questionSchema = new Schema<IQuestion>(
     text: { type: String, required: true },
     options: [{ type: String }],
     correct: { type: Schema.Types.Mixed, required: true },
+    starterCode: { type: String },
+    expectedKeywords: [{ type: String }],
     explanation: { type: String },
     difficulty: {
       type: String,

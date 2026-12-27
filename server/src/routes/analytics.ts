@@ -4,6 +4,7 @@ import { Job } from '../models/Job'
 import { authMiddleware, requireRole } from '../middleware/auth'
 import { asyncWrapper } from '../middleware/errorHandler'
 import { resolveOrgId } from '../utils/organization'
+import { getJobStageCounts } from '../utils/jobCounters'
 
 const router = Router()
 
@@ -182,28 +183,33 @@ router.get(
       .sort({ createdAt: -1 })
       .limit(20)
 
-    const jobMetrics = await Promise.all(
-      jobs.map(async (job) => {
-        const [totalApps, hiredApps] = await Promise.all([
-          Application.countDocuments({ jobId: job._id }),
-          Application.countDocuments({ jobId: job._id, stage: 'hired' }),
-        ])
+    const countsByJob = await getJobStageCounts(jobs.map((j) => j._id))
 
-        return {
-          job: {
-            id: job._id,
-            title: job.title,
-            department: job.department,
-            status: job.status,
-          },
-          applicants: totalApps,
-          screened: job.screenedCount,
-          shortlisted: job.shortlistedCount,
-          hired: hiredApps,
-          conversionRate: totalApps > 0 ? Math.round((hiredApps / totalApps) * 100) : 0,
-        }
-      })
-    )
+    const jobMetrics = jobs.map((job) => {
+      const counts = countsByJob.get(String(job._id)) ?? {
+        applicantCount: 0,
+        screenedCount: 0,
+        shortlistedCount: 0,
+        hiredCount: 0,
+      }
+
+      return {
+        job: {
+          id: job._id,
+          title: job.title,
+          department: job.department,
+          status: job.status,
+        },
+        applicants: counts.applicantCount,
+        screened: counts.screenedCount,
+        shortlisted: counts.shortlistedCount,
+        hired: counts.hiredCount,
+        conversionRate:
+          counts.applicantCount > 0
+            ? Math.round((counts.hiredCount / counts.applicantCount) * 100)
+            : 0,
+      }
+    })
 
     res.json({ success: true, data: jobMetrics })
   })

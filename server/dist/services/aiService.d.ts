@@ -26,7 +26,9 @@ export interface Question {
     id: string;
     text: string;
     options: string[];
-    correct: number;
+    correct: number | string;
+    starterCode?: string;
+    expectedKeywords?: string[];
     explanation: string;
     difficulty: 'easy' | 'medium' | 'hard';
     points: number;
@@ -75,10 +77,22 @@ export declare function evaluateInterviewAnswers(params: {
     };
     existingNotes?: string;
 }): Promise<InterviewAnalysisResult>;
+export declare function buildFallbackAssessmentQuestions(jobTitle: string, skills: string[], count: number, type: 'mcq' | 'aptitude' | 'behavioral' | 'coding'): Question[];
+export declare function gradeOpenAssessmentAnswer(question: {
+    text: string;
+    correct: number | string;
+    starterCode?: string;
+    expectedKeywords?: string[];
+    points: number;
+    tags?: string[];
+}, rawAnswer: unknown, isCoding: boolean): {
+    earnedPoints: number;
+    isCorrect: boolean;
+};
 /**
- * Generate assessment questions using Google Gemini.
+ * Generate assessment questions using Google Gemini with deterministic coding/MCQ fallback.
  */
-export declare function generateQuestions(jobTitle: string, skills: string[], count?: number, type?: 'mcq' | 'aptitude' | 'behavioral'): Promise<Question[]>;
+export declare function generateQuestions(jobTitle: string, skills: string[], count?: number, type?: 'mcq' | 'aptitude' | 'behavioral' | 'coding'): Promise<Question[]>;
 /**
  * Rank candidates by fit score using Claude.
  */

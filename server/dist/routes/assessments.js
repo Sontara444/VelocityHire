@@ -1,6 +1,10 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
+const mongoose_1 = __importDefault(require("mongoose"));
 const zod_1 = require("zod");
 const uuid_1 = require("uuid");
 const Assessment_1 = require("../models/Assessment");
@@ -10,12 +14,15 @@ const errorHandler_1 = require("../middleware/errorHandler");
 const aiService_1 = require("../services/aiService");
 const organization_1 = require("../utils/organization");
 const emailService_1 = require("../services/emailService");
+const jobCounters_1 = require("../utils/jobCounters");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware);
 const questionSchema = zod_1.z.object({
     text: zod_1.z.string().min(1),
     options: zod_1.z.array(zod_1.z.string()).default([]),
-    correct: zod_1.z.union([zod_1.z.number(), zod_1.z.string()]),
+    correct: zod_1.z.union([zod_1.z.number(), zod_1.z.string()]).default(''),
+    starterCode: zod_1.z.string().optional(),
+    expectedKeywords: zod_1.z.array(zod_1.z.string()).default([]),
     explanation: zod_1.z.string().optional(),
     difficulty: zod_1.z.enum(['easy', 'medium', 'hard']).default('medium'),
     points: zod_1.z.number().default(1),
@@ -94,7 +101,7 @@ const generateQuestionsSchema = zod_1.z.object({
     jobTitle: zod_1.z.string().min(1),
     skills: zod_1.z.array(zod_1.z.string()).default([]),
     count: zod_1.z.number().min(1).max(20).default(5),
-    type: zod_1.z.enum(['mcq', 'aptitude', 'behavioral']).default('mcq'),
+    type: zod_1.z.enum(['mcq', 'aptitude', 'behavioral', 'coding']).default('mcq'),
 });
 // POST /api/assessments/generate
 router.post('/generate', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
@@ -103,32 +110,8 @@ router.post('/generate', (0, auth_1.requireRole)('recruiter', 'admin'), (0, erro
         throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
     }
     const { jobTitle, skills, count, type } = parsed.data;
-    const skillLabel = skills[0] || jobTitle;
-    const buildFallbackQuestions = () => Array.from({ length: count }, (_, idx) => ({
-        id: (0, uuid_1.v4)(),
-        text: `(${skillLabel}) Question ${idx + 1}: Which practice best supports scalability and maintainability for a ${jobTitle}?`,
-        options: [
-            'Clear modular architecture with automated tests',
-            'Skipping code reviews to move faster',
-            'Hardcoding environment configuration values',
-            'Ignoring error handling in production paths',
-        ],
-        correct: 0,
-        explanation: 'Modular design, automated tests, and proper error handling keep systems reliable.',
-        difficulty: (idx % 3 === 0 ? 'easy' : idx % 3 === 1 ? 'medium' : 'hard'),
-        points: 10,
-        tags: skills.length > 0 ? skills.slice(0, 3) : [jobTitle],
-    }));
-    if (!(0, aiService_1.hasConfiguredKey)('GOOGLE_AI_API_KEY')) {
-        return res.json({ success: true, data: buildFallbackQuestions() });
-    }
-    try {
-        const questions = await (0, aiService_1.generateQuestions)(jobTitle, skills, count, type);
-        res.json({ success: true, data: questions });
-    }
-    catch {
-        res.json({ success: true, data: buildFallbackQuestions() });
-    }
+    const questions = await (0, aiService_1.generateQuestions)(jobTitle, skills, count, type);
+    res.json({ success: true, data: questions });
 }));
 // POST /api/assessments
 router.post('/', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
@@ -321,6 +304,7 @@ router.post('/:id/assign', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
     if (!application) {
         throw new errorHandler_1.CustomError('Application not found', 404);
     }
+    await (0, jobCounters_1.syncJobCounters)(application.jobId);
     const cand = application.candidateId;
     if (cand?._id) {
         await (0, emailService_1.notifyUser)({
@@ -354,12 +338,33 @@ router.get('/:id/questions', (0, errorHandler_1.asyncWrapper)(async (req, res) =
         const ownershipOr = [{ assessmentId: assessment._id }];
         if (assessment.jobId)
             ownershipOr.push({ jobId: assessment.jobId });
-        const hasApp = await Application_1.Application.exists({
-            candidateId: req.user.userId,
-            $or: ownershipOr,
-        });
-        if (!hasApp) {
-            throw new errorHandler_1.CustomError('Assessment not assigned to you', 403);
+        const reqAppId = typeof req.query.applicationId === 'string' && req.query.applicationId.trim()
+            ? req.query.applicationId.trim()
+            : undefined;
+        if (reqAppId) {
+            if (!mongoose_1.default.Types.ObjectId.isValid(reqAppId)) {
+                throw new errorHandler_1.CustomError('Assessment not assigned to you', 403);
+            }
+            const appDoc = await Application_1.Application.findOne({
+                _id: reqAppId,
+                candidateId: req.user.userId,
+                $or: ownershipOr,
+            }).select('scores');
+            if (!appDoc) {
+                throw new errorHandler_1.CustomError('Assessment not assigned to you', 403);
+            }
+            if (appDoc.scores?.assessment !== undefined && appDoc.scores?.assessment !== null) {
+                throw new errorHandler_1.CustomError('Assessment has already been submitted for this application', 409);
+            }
+        }
+        else {
+            const hasApp = await Application_1.Application.exists({
+                candidateId: req.user.userId,
+                $or: ownershipOr,
+            });
+            if (!hasApp) {
+                throw new errorHandler_1.CustomError('Assessment not assigned to you', 403);
+            }
         }
     }
     else {
@@ -406,19 +411,23 @@ router.post('/:id/submit', (0, errorHandler_1.asyncWrapper)(async (req, res) => 
     if (!assessment) {
         throw new errorHandler_1.CustomError('Assessment not found', 404);
     }
+    let appDoc = null;
     if (req.user.role === 'candidate') {
         if (assessment.dueDate && new Date(assessment.dueDate) < new Date()) {
             throw new errorHandler_1.CustomError('This assessment has expired', 410);
         }
+        if (!mongoose_1.default.Types.ObjectId.isValid(applicationId)) {
+            throw new errorHandler_1.CustomError('Valid applicationId is required', 400);
+        }
         const ownershipOr = [{ assessmentId: assessment._id }];
         if (assessment.jobId)
             ownershipOr.push({ jobId: assessment.jobId });
-        const ownedApp = await Application_1.Application.findOne({
+        appDoc = await Application_1.Application.findOne({
             _id: applicationId,
             candidateId: req.user.userId,
             $or: ownershipOr,
         });
-        if (!ownedApp) {
+        if (!appDoc) {
             throw new errorHandler_1.CustomError('Application not found for this assessment', 403);
         }
     }
@@ -427,28 +436,46 @@ router.post('/:id/submit', (0, errorHandler_1.asyncWrapper)(async (req, res) => 
         if (!orgId || String(assessment.organizationId) !== orgId) {
             throw new errorHandler_1.CustomError('Assessment not found', 404);
         }
+        if (mongoose_1.default.Types.ObjectId.isValid(applicationId)) {
+            appDoc = await Application_1.Application.findOne({
+                _id: applicationId,
+                organizationId: orgId,
+            });
+        }
+    }
+    if (appDoc && appDoc.scores?.assessment !== undefined && appDoc.scores?.assessment !== null) {
+        throw new errorHandler_1.CustomError('Assessment has already been submitted for this application', 409);
     }
     let earnedPoints = 0;
     const breakdown = assessment.questions.map((question) => {
         const submitted = answers.find((a) => a.questionId === question.id);
-        const isCorrect = submitted !== undefined &&
-            String(submitted.answer) === String(question.correct);
-        if (isCorrect)
-            earnedPoints += question.points;
+        let isCorrect = false;
+        let pts = 0;
+        if ((question.options ?? []).length > 0) {
+            isCorrect =
+                submitted !== undefined &&
+                    String(submitted.answer) === String(question.correct);
+            pts = isCorrect ? question.points : 0;
+        }
+        else {
+            const graded = (0, aiService_1.gradeOpenAssessmentAnswer)(question, submitted?.answer, assessment.type === 'coding');
+            isCorrect = graded.isCorrect;
+            pts = graded.earnedPoints;
+        }
+        earnedPoints += pts;
         return {
             questionId: question.id,
             question: question.text,
             submitted: submitted?.answer,
             correct: question.correct,
             isCorrect,
-            points: isCorrect ? question.points : 0,
+            points: pts,
             explanation: question.explanation,
         };
     });
     const totalPoints = assessment.totalPoints || 1;
     const scorePercent = Math.round((earnedPoints / totalPoints) * 100);
     const passed = scorePercent >= assessment.passingScore;
-    const appDoc = await Application_1.Application.findById(applicationId);
     if (appDoc) {
         const parts = [appDoc.scores?.resume, scorePercent, appDoc.scores?.interview].filter((n) => typeof n === 'number' && n > 0);
         const overall = parts.length > 0 ? Math.round(parts.reduce((s, n) => s + n, 0) / parts.length) : scorePercent;

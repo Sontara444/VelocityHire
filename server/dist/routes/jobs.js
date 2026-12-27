@@ -8,7 +8,24 @@ const auth_1 = require("../middleware/auth");
 const errorHandler_1 = require("../middleware/errorHandler");
 const aiService_1 = require("../services/aiService");
 const organization_1 = require("../utils/organization");
+const jobCounters_1 = require("../utils/jobCounters");
 const router = (0, express_1.Router)();
+async function enrichJobsWithCounts(jobs) {
+    if (jobs.length === 0)
+        return jobs;
+    const countsByJob = await (0, jobCounters_1.getJobStageCounts)(jobs.map((j) => j._id));
+    return jobs.map((job) => {
+        const counts = countsByJob.get(String(job._id));
+        return counts
+            ? {
+                ...job.toObject(),
+                applicantCount: counts.applicantCount,
+                screenedCount: counts.screenedCount,
+                shortlistedCount: counts.shortlistedCount,
+            }
+            : job;
+    });
+}
 // GET /api/jobs/public — open active jobs for candidates
 router.get('/public', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     const { department, type, search, page = '1', limit = '20' } = req.query;
@@ -121,9 +138,10 @@ router.get('/', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
             .limit(limitNum),
         Job_1.Job.countDocuments(filter),
     ]);
+    const enrichedJobs = await enrichJobsWithCounts(jobs);
     res.json({
         success: true,
-        data: jobs,
+        data: enrichedJobs,
         pagination: {
             page: pageNum,
             limit: limitNum,
@@ -162,7 +180,8 @@ router.get('/:id', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     if (!job) {
         throw new errorHandler_1.CustomError('Job not found', 404);
     }
-    res.json({ success: true, data: job });
+    const [data] = await enrichJobsWithCounts([job]);
+    res.json({ success: true, data });
 }));
 // PUT /api/jobs/:id
 router.put('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
@@ -177,7 +196,8 @@ router.put('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandl
     if (!job) {
         throw new errorHandler_1.CustomError('Job not found', 404);
     }
-    res.json({ success: true, data: job });
+    const [data] = await enrichJobsWithCounts([job]);
+    res.json({ success: true, data });
 }));
 // DELETE /api/jobs/:id (soft delete)
 router.delete('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {

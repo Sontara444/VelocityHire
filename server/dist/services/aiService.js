@@ -8,6 +8,8 @@ exports.generateJobDescription = generateJobDescription;
 exports.analyzeResume = analyzeResume;
 exports.analyzeInterview = analyzeInterview;
 exports.evaluateInterviewAnswers = evaluateInterviewAnswers;
+exports.buildFallbackAssessmentQuestions = buildFallbackAssessmentQuestions;
+exports.gradeOpenAssessmentAnswer = gradeOpenAssessmentAnswer;
 exports.generateQuestions = generateQuestions;
 exports.rankCandidates = rankCandidates;
 const sdk_1 = __importDefault(require("@anthropic-ai/sdk"));
@@ -398,13 +400,153 @@ async function evaluateInterviewAnswers(params) {
     }
     return buildFallbackInterviewEvaluation(questions, jobContext);
 }
+const CODING_CHALLENGES = [
+    {
+        text: 'Write a function `reverseWords(sentence)` that reverses the order of words in a trimmed string without using extra whitespace.',
+        options: [],
+        correct: 'split trim reverse join',
+        starterCode: "function reverseWords(sentence) {\n  // Return words in reverse order\n  return ''\n}\n\nconsole.log(reverseWords('velocity hire ai'))",
+        expectedKeywords: ['split', 'reverse', 'join', 'return'],
+        explanation: 'Split the trimmed string on whitespace, reverse the array of words, and join them with single spaces.',
+        difficulty: 'easy',
+        points: 10,
+        tags: ['JavaScript', 'Strings'],
+    },
+    {
+        text: 'Implement `twoSum(nums, target)` that returns the indices `[i, j]` of two numbers in `nums` that add up to `target` in O(n) time.',
+        options: [],
+        correct: 'Map has set complement return',
+        starterCode: 'function twoSum(nums, target) {\n  // Return [i, j] indices\n  return []\n}\n\nconsole.log(twoSum([2, 7, 11, 15], 9))',
+        expectedKeywords: ['map', 'for', 'return', 'target'],
+        explanation: 'Use a Map or object to store seen values and check whether `target - nums[i]` has already been visited.',
+        difficulty: 'medium',
+        points: 15,
+        tags: ['Algorithms', 'HashMap'],
+    },
+    {
+        text: 'Write a function `uniqueById(items)` that deduplicates an array of objects `{ id, ... }` while preserving original order.',
+        options: [],
+        correct: 'Set filter has add id',
+        starterCode: 'function uniqueById(items) {\n  // Preserve first occurrence of each id\n  return []\n}\n\nconsole.log(uniqueById([{ id: 1 }, { id: 2 }, { id: 1 }]))',
+        expectedKeywords: ['set', 'filter', 'return', 'id'],
+        explanation: 'Track seen `id` values in a Set and filter items whose id has not been added yet.',
+        difficulty: 'easy',
+        points: 10,
+        tags: ['Arrays', 'Data Structures'],
+    },
+    {
+        text: 'Implement `isValidBrackets(str)` to verify whether brackets `()`, `{}`, and `[]` in a string are properly balanced and nested.',
+        options: [],
+        correct: 'stack push pop length return',
+        starterCode: "function isValidBrackets(str) {\n  // Return true if brackets are balanced\n  return false\n}\n\nconsole.log(isValidBrackets('({[]})'))",
+        expectedKeywords: ['push', 'pop', 'return', 'length'],
+        explanation: 'Push opening brackets onto a stack and pop/match against a closing-to-opening map on closing brackets.',
+        difficulty: 'medium',
+        points: 15,
+        tags: ['Stacks', 'Strings'],
+    },
+    {
+        text: 'Write a `debounce(fn, delayMs)` helper that delays invoking `fn` until `delayMs` milliseconds have elapsed since the last call.',
+        options: [],
+        correct: 'setTimeout clearTimeout apply args',
+        starterCode: 'function debounce(fn, delayMs) {\n  // Return debounced wrapper\n  return function (...args) {\n  }\n}',
+        expectedKeywords: ['settimeout', 'cleartimeout', 'return', 'args'],
+        explanation: 'Hold a timer ID via closure; clear the previous timer on each call and schedule `fn` via `setTimeout`.',
+        difficulty: 'hard',
+        points: 20,
+        tags: ['Closures', 'Async'],
+    },
+];
+function buildFallbackAssessmentQuestions(jobTitle, skills, count, type) {
+    if (type === 'coding') {
+        return Array.from({ length: Math.min(count, 10) }, (_, idx) => {
+            const tpl = CODING_CHALLENGES[idx % CODING_CHALLENGES.length];
+            return {
+                ...tpl,
+                id: (0, uuid_1.v4)(),
+                tags: skills.length > 0 ? Array.from(new Set([...tpl.tags, ...skills.slice(0, 2)])) : tpl.tags,
+            };
+        });
+    }
+    const skillLabel = skills[0] || jobTitle;
+    return Array.from({ length: count }, (_, idx) => ({
+        id: (0, uuid_1.v4)(),
+        text: `(${skillLabel}) Question ${idx + 1}: Which practice best supports scalability and maintainability for a ${jobTitle}?`,
+        options: [
+            'Clear modular architecture with automated tests',
+            'Skipping code reviews to move faster',
+            'Hardcoding environment configuration values',
+            'Ignoring error handling in production paths',
+        ],
+        correct: 0,
+        explanation: 'Modular design, automated tests, and proper error handling keep systems reliable.',
+        difficulty: (idx % 3 === 0 ? 'easy' : idx % 3 === 1 ? 'medium' : 'hard'),
+        points: 10,
+        tags: skills.length > 0 ? skills.slice(0, 3) : [jobTitle],
+    }));
+}
+function gradeOpenAssessmentAnswer(question, rawAnswer, isCoding) {
+    const answer = typeof rawAnswer === 'string' ? rawAnswer.trim() : '';
+    if (!answer || answer.length < 6) {
+        return { earnedPoints: 0, isCorrect: false };
+    }
+    if (question.starterCode && answer === question.starterCode.trim()) {
+        return { earnedPoints: 0, isCorrect: false };
+    }
+    const lower = answer.toLowerCase();
+    const keywords = (question.expectedKeywords && question.expectedKeywords.length > 0
+        ? question.expectedKeywords
+        : tokenizeMeaningful(`${String(question.correct)} ${(question.tags ?? []).join(' ')}`)).map((k) => k.toLowerCase());
+    const uniqueKeys = Array.from(new Set(keywords.filter(Boolean)));
+    const hits = uniqueKeys.filter((k) => lower.includes(k)).length;
+    const keywordRatio = uniqueKeys.length > 0 ? hits / Math.min(uniqueKeys.length, 4) : 0.5;
+    let structureScore = 0;
+    if (isCoding) {
+        const hasFnOrLogic = /\b(function|return|const|let|for|while|if|map|filter|reduce|=>)\b/.test(answer);
+        const openParens = (answer.match(/\(/g) ?? []).length;
+        const closeParens = (answer.match(/\)/g) ?? []).length;
+        const openBraces = (answer.match(/\{/g) ?? []).length;
+        const closeBraces = (answer.match(/\}/g) ?? []).length;
+        const balanced = openParens === closeParens && openBraces === closeBraces;
+        structureScore = (hasFnOrLogic ? 0.3 : 0) + (balanced && answer.length >= 25 ? 0.15 : 0);
+    }
+    else {
+        const meaningfulCount = new Set(tokenizeMeaningful(answer)).size;
+        structureScore = meaningfulCount >= 6 ? 0.35 : meaningfulCount >= 3 ? 0.2 : 0;
+    }
+    const ratio = Math.min(1, keywordRatio * 0.6 + structureScore);
+    const earnedPoints = Math.round(ratio * question.points);
+    return { earnedPoints, isCorrect: ratio >= 0.6 };
+}
 /**
- * Generate assessment questions using Google Gemini.
+ * Generate assessment questions using Google Gemini with deterministic coding/MCQ fallback.
  */
 async function generateQuestions(jobTitle, skills, count = 10, type = 'mcq') {
+    if (!hasConfiguredKey('GOOGLE_AI_API_KEY')) {
+        return buildFallbackAssessmentQuestions(jobTitle, skills, count, type);
+    }
     const genAI = getGoogleAIClient();
     const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
-    const prompt = `You are an expert technical recruiter creating an assessment for a ${jobTitle} role.
+    const prompt = type === 'coding'
+        ? `You are an expert technical recruiter creating practical coding challenges for a ${jobTitle} role.
+Skills to assess: ${skills.join(', ') || 'JavaScript, Data Structures'}
+Number of challenges: ${count}
+
+Respond ONLY with a valid JSON array (no markdown):
+[
+  {
+    "text": "<clear coding problem description with expected function signature>",
+    "options": [],
+    "correct": "<space-separated core solution concepts>",
+    "starterCode": "<clean JavaScript starter function with a sample console.log>",
+    "expectedKeywords": [<3-5 lowercase code tokens/concepts expected in solution>],
+    "explanation": "<brief explanation of optimal approach>",
+    "difficulty": "<easy|medium|hard>",
+    "points": <10-20>,
+    "tags": [<relevant skill tags>]
+  }
+]`
+        : `You are an expert technical recruiter creating an assessment for a ${jobTitle} role.
 Skills to assess: ${skills.join(', ')}
 Assessment type: ${type}
 Number of questions: ${count}
@@ -423,28 +565,17 @@ Respond ONLY with valid JSON array in this exact format (no markdown, no extra t
     "tags": [<relevant skill tags>]
   }
 ]`;
-    const result = await model.generateContent(prompt);
-    const text = result.response.text();
-    const fallbackQuestions = [
-        {
-            id: (0, uuid_1.v4)(),
-            text: `What is a key skill for a ${jobTitle}?`,
-            options: ['Communication', 'Problem Solving', 'Technical Knowledge', 'All of the above'],
-            correct: 3,
-            explanation: 'All these skills are essential for this role.',
-            difficulty: 'easy',
-            points: 1,
-            tags: skills.slice(0, 2),
-        },
-    ];
-    const parsed = safeParseJSON(text, []);
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-        return fallbackQuestions;
+    try {
+        const result = await model.generateContent(prompt);
+        const parsed = safeParseJSON(result.response.text(), []);
+        if (!Array.isArray(parsed) || parsed.length === 0) {
+            return buildFallbackAssessmentQuestions(jobTitle, skills, count, type);
+        }
+        return parsed.map((q) => ({ ...q, id: (0, uuid_1.v4)() }));
     }
-    return parsed.map((q) => ({
-        ...q,
-        id: (0, uuid_1.v4)(),
-    }));
+    catch {
+        return buildFallbackAssessmentQuestions(jobTitle, skills, count, type);
+    }
 }
 /**
  * Rank candidates by fit score using Claude.

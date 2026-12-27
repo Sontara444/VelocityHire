@@ -1,6 +1,10 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
+const mongoose_1 = __importDefault(require("mongoose"));
 const zod_1 = require("zod");
 const Interview_1 = require("../models/Interview");
 const Application_1 = require("../models/Application");
@@ -9,10 +13,66 @@ const User_1 = require("../models/User");
 const auth_1 = require("../middleware/auth");
 const errorHandler_1 = require("../middleware/errorHandler");
 const organization_1 = require("../utils/organization");
+const jobCounters_1 = require("../utils/jobCounters");
 const aiService_1 = require("../services/aiService");
 const emailService_1 = require("../services/emailService");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware);
+const STAGE_RANK = {
+    applied: 0,
+    screened: 1,
+    assessment: 2,
+    interview: 3,
+    shortlisted: 4,
+    hired: 5,
+};
+async function findAuthorizedInterview(interviewId, jwtUser, populateOptions) {
+    if (!mongoose_1.default.Types.ObjectId.isValid(interviewId)) {
+        throw new errorHandler_1.CustomError('Interview not found', 404);
+    }
+    if (jwtUser.role === 'candidate') {
+        let q = Interview_1.Interview.findOne({ _id: interviewId, candidateId: jwtUser.userId });
+        if (populateOptions) {
+            for (const pop of populateOptions) {
+                q = pop.select ? q.populate(pop.path, pop.select) : q.populate(pop.path);
+            }
+        }
+        const doc = await q;
+        if (!doc)
+            throw new errorHandler_1.CustomError('Interview not found', 404);
+        return doc;
+    }
+    const organizationId = await (0, organization_1.resolveOrgId)(jwtUser);
+    if (!organizationId) {
+        throw new errorHandler_1.CustomError('Interview not found', 404);
+    }
+    let q = Interview_1.Interview.findById(interviewId);
+    if (populateOptions) {
+        for (const pop of populateOptions) {
+            q = pop.select ? q.populate(pop.path, pop.select) : q.populate(pop.path);
+        }
+    }
+    const doc = await q;
+    if (!doc) {
+        throw new errorHandler_1.CustomError('Interview not found', 404);
+    }
+    const rawJobId = doc.jobId && typeof doc.jobId === 'object' && '_id' in doc.jobId
+        ? doc.jobId._id
+        : doc.jobId;
+    const rawAppId = doc.applicationId &&
+        typeof doc.applicationId === 'object' &&
+        '_id' in doc.applicationId
+        ? doc.applicationId._id
+        : doc.applicationId;
+    const [ownsJob, ownsApp] = await Promise.all([
+        rawJobId ? Job_1.Job.exists({ _id: rawJobId, organizationId }) : Promise.resolve(null),
+        rawAppId ? Application_1.Application.exists({ _id: rawAppId, organizationId }) : Promise.resolve(null),
+    ]);
+    if (!ownsJob && !ownsApp) {
+        throw new errorHandler_1.CustomError('Interview not found', 404);
+    }
+    return doc;
+}
 async function syncApplicationInterviewScore(applicationId, interviewScore) {
     if (!applicationId)
         return;
@@ -28,6 +88,23 @@ async function syncApplicationInterviewScore(applicationId, interviewScore) {
             : interviewScore,
     };
     await appDoc.save();
+}
+async function notifyCandidateForInterview(opts) {
+    const candidateId = String(opts.candidateId);
+    const [cand, job] = await Promise.all([
+        User_1.User.findById(candidateId).select('email'),
+        opts.jobTitle
+            ? Promise.resolve({ title: opts.jobTitle })
+            : Job_1.Job.findById(String(opts.jobId)).select('title'),
+    ]);
+    await (0, emailService_1.notifyUser)({
+        userId: candidateId,
+        type: 'interview',
+        title: `${opts.titlePrefix} — ${job?.title || 'Position'}`,
+        message: opts.message,
+        link: opts.link,
+        emailTo: cand?.email,
+    });
 }
 const scheduleSchema = zod_1.z.object({
     applicationId: zod_1.z.string(),
@@ -98,7 +175,20 @@ router.get('/', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
             });
         }
         const orgJobIds = await Job_1.Job.find({ organizationId }).distinct('_id');
-        filter.jobId = jobId ? jobId : { $in: orgJobIds };
+        if (jobId) {
+            const ownsRequestedJob = orgJobIds.some((id) => String(id) === String(jobId));
+            if (!ownsRequestedJob) {
+                return res.json({
+                    success: true,
+                    data: [],
+                    pagination: { page: 1, limit: 20, total: 0, pages: 0 },
+                });
+            }
+            filter.jobId = jobId;
+        }
+        else {
+            filter.jobId = { $in: orgJobIds };
+        }
     }
     if (status)
         filter.status = status;
@@ -124,11 +214,33 @@ router.get('/', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
         pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) },
     });
 }));
+const updateInterviewSchema = zod_1.z.object({
+    type: zod_1.z.enum(['ai', 'human', 'panel']).optional(),
+    scheduledAt: zod_1.z.string().optional(),
+    status: zod_1.z.enum(['scheduled', 'in_progress', 'completed', 'cancelled']).optional(),
+    questions: scheduleSchema.shape.questions.optional(),
+    feedback: zod_1.z.string().optional(),
+    duration: zod_1.z.number().optional(),
+});
 // POST /api/interviews
 router.post('/', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     const parsed = scheduleSchema.safeParse(req.body);
     if (!parsed.success) {
         throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
+    }
+    const organizationId = await (0, organization_1.resolveOrgId)(req.user);
+    if (!organizationId) {
+        throw new errorHandler_1.CustomError('Application not found', 404);
+    }
+    const [appDoc, jobDoc] = await Promise.all([
+        Application_1.Application.findOne({ _id: parsed.data.applicationId, organizationId }),
+        Job_1.Job.findOne({ _id: parsed.data.jobId, organizationId }).select('title'),
+    ]);
+    if (!appDoc ||
+        !jobDoc ||
+        String(appDoc.jobId) !== String(jobDoc._id) ||
+        String(appDoc.candidateId) !== String(parsed.data.candidateId)) {
+        throw new errorHandler_1.CustomError('Application or job not found in your organization', 404);
     }
     const interview = new Interview_1.Interview({
         ...parsed.data,
@@ -147,58 +259,75 @@ router.post('/', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler
             },
         },
     });
-    const [cand, job] = await Promise.all([
-        User_1.User.findById(parsed.data.candidateId).select('email'),
-        Job_1.Job.findById(parsed.data.jobId).select('title'),
-    ]);
-    await (0, emailService_1.notifyUser)({
-        userId: parsed.data.candidateId,
-        type: 'interview',
-        title: `Interview Scheduled — ${job?.title || 'Position'}`,
+    await (0, jobCounters_1.syncJobCounters)(jobDoc._id);
+    await notifyCandidateForInterview({
+        candidateId: parsed.data.candidateId,
+        jobId: jobDoc._id,
+        jobTitle: jobDoc.title,
+        titlePrefix: 'Interview Scheduled',
         message: `Your ${parsed.data.type.toUpperCase()} interview${interview.scheduledAt ? ` is scheduled for ${interview.scheduledAt.toLocaleString()}` : ' is ready'}.`,
         link: `/candidate/interview/${interview._id}`,
-        emailTo: cand?.email,
     });
     res.status(201).json({ success: true, data: interview });
 }));
 // GET /api/interviews/:id
 router.get('/:id', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
-    const query = { _id: req.params.id };
-    if (req.user.role === 'candidate') {
-        query.candidateId = req.user.userId;
-    }
-    const interview = await Interview_1.Interview.findOne(query)
-        .populate('candidateId', 'name email avatar')
-        .populate('jobId', 'title department location')
-        .populate('applicationId');
-    if (!interview) {
-        throw new errorHandler_1.CustomError('Interview not found', 404);
-    }
+    const interview = await findAuthorizedInterview(req.params.id, req.user, [
+        { path: 'candidateId', select: 'name email avatar' },
+        { path: 'jobId', select: 'title department location' },
+        { path: 'applicationId' },
+    ]);
     res.json({ success: true, data: interview });
 }));
 // PUT /api/interviews/:id
 router.put('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
-    const interview = await Interview_1.Interview.findByIdAndUpdate(req.params.id, { $set: req.body }, { new: true, runValidators: true });
+    const parsed = updateInterviewSchema.safeParse(req.body);
+    if (!parsed.success) {
+        throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
+    }
+    await findAuthorizedInterview(req.params.id, req.user);
+    const updateData = { ...parsed.data };
+    if (parsed.data.scheduledAt !== undefined) {
+        updateData.scheduledAt = new Date(parsed.data.scheduledAt);
+    }
+    const interview = await Interview_1.Interview.findByIdAndUpdate(req.params.id, { $set: updateData }, { new: true, runValidators: true });
     if (!interview) {
         throw new errorHandler_1.CustomError('Interview not found', 404);
+    }
+    const scheduleChanged = parsed.data.scheduledAt !== undefined || parsed.data.type !== undefined;
+    if (scheduleChanged && interview.status !== 'completed' && interview.status !== 'cancelled') {
+        await notifyCandidateForInterview({
+            candidateId: interview.candidateId,
+            jobId: interview.jobId,
+            titlePrefix: 'Interview Rescheduled',
+            message: `Your ${interview.type.toUpperCase()} interview${interview.scheduledAt ? ` has been rescheduled to ${interview.scheduledAt.toLocaleString()}` : ' details have been updated'}.`,
+            link: `/candidate/interview/${interview._id}`,
+        });
     }
     res.json({ success: true, data: interview });
 }));
 // DELETE /api/interviews/:id
 router.delete('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
+    const existing = await findAuthorizedInterview(req.params.id, req.user);
     const interview = await Interview_1.Interview.findByIdAndUpdate(req.params.id, { $set: { status: 'cancelled' } }, { new: true });
     if (!interview) {
         throw new errorHandler_1.CustomError('Interview not found', 404);
+    }
+    if (existing.status !== 'cancelled') {
+        await notifyCandidateForInterview({
+            candidateId: interview.candidateId,
+            jobId: interview.jobId,
+            titlePrefix: 'Interview Cancelled',
+            message: `Your ${interview.type.toUpperCase()} interview${interview.scheduledAt ? ` scheduled for ${interview.scheduledAt.toLocaleString()}` : ''} has been cancelled.`,
+            link: `/candidate/interview`,
+        });
     }
     res.json({ success: true, message: 'Interview cancelled' });
 }));
 // POST /api/interviews/:id/start
 router.post('/:id/start', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
-    const query = { _id: req.params.id };
-    if (req.user.role === 'candidate') {
-        query.candidateId = req.user.userId;
-    }
-    const interview = await Interview_1.Interview.findOneAndUpdate(query, {
+    await findAuthorizedInterview(req.params.id, req.user);
+    const interview = await Interview_1.Interview.findByIdAndUpdate(req.params.id, {
         $set: {
             status: 'in_progress',
             startedAt: new Date(),
@@ -216,16 +345,10 @@ router.post('/:id/complete', (0, errorHandler_1.asyncWrapper)(async (req, res) =
         throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
     }
     const { aiScores, transcriptUrl, recordingUrl, proctoringReport, feedback, duration, answers } = parsed.data;
-    const query = { _id: req.params.id };
-    if (req.user.role === 'candidate') {
-        query.candidateId = req.user.userId;
-    }
-    const existing = await Interview_1.Interview.findOne(query)
-        .populate('jobId', 'title description skills requirements')
-        .populate('candidateId', 'name');
-    if (!existing) {
-        throw new errorHandler_1.CustomError('Interview not found', 404);
-    }
+    const existing = await findAuthorizedInterview(req.params.id, req.user, [
+        { path: 'jobId', select: 'title description skills requirements' },
+        { path: 'candidateId', select: 'name' },
+    ]);
     const updateData = {
         status: 'completed',
         completedAt: new Date(),
@@ -296,14 +419,7 @@ router.post('/:id/complete', (0, errorHandler_1.asyncWrapper)(async (req, res) =
 }));
 // GET /api/interviews/:id/transcript
 router.get('/:id/transcript', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
-    const query = { _id: req.params.id };
-    if (req.user.role === 'candidate') {
-        query.candidateId = req.user.userId;
-    }
-    const interview = await Interview_1.Interview.findOne(query).select('transcriptUrl questions status completedAt');
-    if (!interview) {
-        throw new errorHandler_1.CustomError('Interview not found', 404);
-    }
+    const interview = await findAuthorizedInterview(req.params.id, req.user);
     if (interview.status !== 'completed') {
         throw new errorHandler_1.CustomError('Transcript not available until interview is completed', 400);
     }
@@ -319,7 +435,17 @@ router.get('/:id/transcript', (0, errorHandler_1.asyncWrapper)(async (req, res) 
 const proctoringActionSchema = zod_1.z.object({
     status: zod_1.z.enum(['pending', 'cleared', 'flagged']),
     note: zod_1.z.string().optional(),
-    advanceStage: zod_1.z.string().optional(),
+    advanceStage: zod_1.z
+        .enum([
+        'applied',
+        'screened',
+        'assessment',
+        'interview',
+        'shortlisted',
+        'hired',
+        'rejected',
+    ])
+        .optional(),
 });
 // PATCH /api/interviews/:id/proctoring
 router.patch('/:id/proctoring', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
@@ -327,6 +453,7 @@ router.patch('/:id/proctoring', (0, auth_1.requireRole)('recruiter', 'admin'), (
     if (!parsed.success) {
         throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
     }
+    await findAuthorizedInterview(req.params.id, req.user);
     const update = {
         proctoringStatus: parsed.data.status,
     };
@@ -337,26 +464,37 @@ router.patch('/:id/proctoring', (0, auth_1.requireRole)('recruiter', 'admin'), (
     if (!interview) {
         throw new errorHandler_1.CustomError('Interview not found', 404);
     }
-    if (parsed.data.status === 'cleared' && parsed.data.advanceStage) {
-        await Application_1.Application.findByIdAndUpdate(interview.applicationId, {
-            $set: { stage: parsed.data.advanceStage },
-            $push: {
-                stageHistory: {
+    let stageUpdated = false;
+    let currentStage;
+    if (parsed.data.status === 'cleared' && parsed.data.advanceStage && interview.applicationId) {
+        const appDoc = await Application_1.Application.findById(interview.applicationId);
+        if (appDoc) {
+            currentStage = appDoc.stage;
+            const targetRank = STAGE_RANK[parsed.data.advanceStage];
+            const currentRank = STAGE_RANK[appDoc.stage];
+            const isTerminal = appDoc.stage === 'hired' || appDoc.stage === 'rejected';
+            if (!isTerminal &&
+                targetRank !== undefined &&
+                currentRank !== undefined &&
+                targetRank > currentRank) {
+                appDoc.stage = parsed.data.advanceStage;
+                appDoc.stageHistory.push({
                     stage: parsed.data.advanceStage,
                     changedAt: new Date(),
-                    changedBy: req.user.userId,
-                },
-            },
-        });
+                    changedBy: new mongoose_1.default.Types.ObjectId(req.user.userId),
+                });
+                await appDoc.save();
+                await (0, jobCounters_1.syncJobCounters)(appDoc.jobId);
+                stageUpdated = true;
+                currentStage = appDoc.stage;
+            }
+        }
     }
-    res.json({ success: true, data: interview });
+    res.json({ success: true, data: interview, stageUpdated, currentStage });
 }));
 // GET /api/interviews/:id/proctoring-report
 router.get('/:id/proctoring-report', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
-    const interview = await Interview_1.Interview.findById(req.params.id).select('proctoringReport candidateId jobId completedAt');
-    if (!interview) {
-        throw new errorHandler_1.CustomError('Interview not found', 404);
-    }
+    const interview = await findAuthorizedInterview(req.params.id, req.user);
     res.json({
         success: true,
         data: {
@@ -369,12 +507,10 @@ router.get('/:id/proctoring-report', (0, auth_1.requireRole)('recruiter', 'admin
 }));
 // POST /api/interviews/:id/ai-evaluate — grade completed interview transcript with AI/fallback
 router.post('/:id/ai-evaluate', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
-    const interview = await Interview_1.Interview.findById(req.params.id)
-        .populate('jobId', 'title description skills requirements')
-        .populate('candidateId', 'name');
-    if (!interview) {
-        throw new errorHandler_1.CustomError('Interview not found', 404);
-    }
+    const interview = await findAuthorizedInterview(req.params.id, req.user, [
+        { path: 'jobId', select: 'title description skills requirements' },
+        { path: 'candidateId', select: 'name' },
+    ]);
     const job = interview.jobId;
     const cand = interview.candidateId;
     const evaluation = await (0, aiService_1.evaluateInterviewAnswers)({

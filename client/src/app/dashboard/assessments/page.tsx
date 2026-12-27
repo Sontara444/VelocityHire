@@ -21,6 +21,8 @@ interface QuestionItem {
   text: string
   options: string[]
   correct: number | string
+  starterCode?: string
+  expectedKeywords?: string[]
   explanation?: string
   difficulty: 'easy' | 'medium' | 'hard'
   points: number
@@ -69,7 +71,20 @@ const TYPE_STYLE: Record<string, string> = {
   behavioral: 'bg-[#F5F3FF] text-[#7C3AED]',
 }
 
-function emptyQuestion(): QuestionItem {
+function emptyQuestion(forType: 'mcq' | 'coding' | 'aptitude' | 'behavioral' = 'mcq'): QuestionItem {
+  if (forType === 'coding') {
+    return {
+      text: '',
+      options: [],
+      correct: '',
+      starterCode: 'function solve(input) {\n  // Write your solution here\n  return input\n}',
+      expectedKeywords: [],
+      explanation: '',
+      difficulty: 'medium',
+      points: 15,
+      tags: [],
+    }
+  }
   return {
     text: '',
     options: ['', '', '', ''],
@@ -173,14 +188,13 @@ export default function DashboardAssessmentsPage() {
     setGenerating(true)
     setFormError('')
     try {
-      const genType = type === 'coding' ? 'mcq' : type
       const res = await apiFetch<{ success: boolean; data: QuestionItem[] }>('/api/assessments/generate', {
         method: 'POST',
         body: JSON.stringify({
           jobTitle: selectedJob?.title || title || 'Software Engineer',
           skills: selectedJob?.skills ?? [],
           count: 5,
-          type: genType,
+          type,
         }),
       })
       setQuestions(res.data)
@@ -476,8 +490,17 @@ export default function DashboardAssessmentsPage() {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-[#1C1C1C] mb-1">Type</label>
-                    <select value={type} onChange={e => setType(e.target.value as typeof type)}
-                      className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm bg-white">
+                    <select
+                      value={type}
+                      onChange={e => {
+                        const nextType = e.target.value as typeof type
+                        setType(nextType)
+                        if (!editingId && questions.length === 1 && !questions[0].text.trim()) {
+                          setQuestions([emptyQuestion(nextType)])
+                        }
+                      }}
+                      className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm bg-white"
+                    >
                       <option value="mcq">MCQ</option>
                       <option value="aptitude">Aptitude</option>
                       <option value="behavioral">Behavioral</option>
@@ -510,7 +533,7 @@ export default function DashboardAssessmentsPage() {
                         className="flex items-center gap-1 text-xs font-medium text-[#0F766E] bg-[#F0FDFA] border border-[#99F6E4] px-2.5 py-1.5 rounded-lg cursor-pointer disabled:opacity-50">
                         <Sparkles size={12} />{generating ? 'Generating…' : 'Generate with AI'}
                       </button>
-                      <button type="button" onClick={() => setQuestions(p => [...p, emptyQuestion()])}
+                      <button type="button" onClick={() => setQuestions(p => [...p, emptyQuestion(type)])}
                         className="flex items-center gap-1 text-xs font-medium border border-[#E8E4DD] px-2.5 py-1.5 rounded-lg cursor-pointer hover:bg-[#F5F3EF]">
                         <Plus size={12} />Add Question
                       </button>
@@ -535,33 +558,55 @@ export default function DashboardAssessmentsPage() {
                         <input
                           value={q.text}
                           onChange={e => setQuestions(prev => prev.map((item, idx) => idx === qi ? { ...item, text: e.target.value } : item))}
-                          placeholder="Enter question prompt..."
+                          placeholder={type === 'coding' ? 'Describe coding challenge & expected function...' : 'Enter question prompt...'}
                           className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-1.5 text-xs"
                         />
-                        <div className="grid grid-cols-2 gap-2">
-                          {[0, 1, 2, 3].map(oi => (
-                            <div key={oi} className="flex items-center gap-1.5">
-                              <input
-                                type="radio"
-                                name={`correct-${qi}`}
-                                checked={Number(q.correct) === oi}
-                                onChange={() => setQuestions(prev => prev.map((item, idx) => idx === qi ? { ...item, correct: oi } : item))}
-                                title="Mark as correct option"
-                              />
-                              <input
-                                value={q.options[oi] ?? ''}
-                                onChange={e => setQuestions(prev => prev.map((item, idx) => {
-                                  if (idx !== qi) return item
-                                  const nextOpts = [...item.options]
-                                  nextOpts[oi] = e.target.value
-                                  return { ...item, options: nextOpts }
-                                }))}
-                                placeholder={`Option ${String.fromCharCode(65 + oi)}`}
-                                className="flex-1 bg-white border border-[#E8E4DD] rounded px-2 py-1 text-xs"
-                              />
-                            </div>
-                          ))}
-                        </div>
+                        {type === 'coding' || q.options.length === 0 ? (
+                          <div className="space-y-2">
+                            <textarea
+                              rows={3}
+                              value={q.starterCode ?? ''}
+                              onChange={e => setQuestions(prev => prev.map((item, idx) => idx === qi ? { ...item, starterCode: e.target.value } : item))}
+                              placeholder="Starter code (optional, e.g. function solve(input) { ... })"
+                              className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-2 text-xs font-mono resize-y"
+                            />
+                            <input
+                              value={(q.expectedKeywords ?? []).join(', ')}
+                              onChange={e => setQuestions(prev => prev.map((item, idx) => idx === qi ? {
+                                ...item,
+                                expectedKeywords: e.target.value.split(',').map(s => s.trim()).filter(Boolean),
+                                correct: e.target.value,
+                              } : item))}
+                              placeholder="Expected concepts / keywords (comma separated, e.g. split, reverse, join)"
+                              className="w-full bg-white border border-[#E8E4DD] rounded-lg px-3 py-1.5 text-xs"
+                            />
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-2">
+                            {[0, 1, 2, 3].map(oi => (
+                              <div key={oi} className="flex items-center gap-1.5">
+                                <input
+                                  type="radio"
+                                  name={`correct-${qi}`}
+                                  checked={Number(q.correct) === oi}
+                                  onChange={() => setQuestions(prev => prev.map((item, idx) => idx === qi ? { ...item, correct: oi } : item))}
+                                  title="Mark as correct option"
+                                />
+                                <input
+                                  value={q.options[oi] ?? ''}
+                                  onChange={e => setQuestions(prev => prev.map((item, idx) => {
+                                    if (idx !== qi) return item
+                                    const nextOpts = [...item.options]
+                                    nextOpts[oi] = e.target.value
+                                    return { ...item, options: nextOpts }
+                                  }))}
+                                  placeholder={`Option ${String.fromCharCode(65 + oi)}`}
+                                  className="flex-1 bg-white border border-[#E8E4DD] rounded px-2 py-1 text-xs"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
