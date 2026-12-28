@@ -80,6 +80,9 @@ router.post(
       message: `Your application for ${job.title} has been received.`,
       link: `/candidate/applications/${application._id}`,
       emailTo: candidateUser?.email,
+      respectPreferences: false,
+      ctaLabel: 'View Application',
+      eventKey: `app-received:${application._id}`,
     })
 
     if (job.recruiterId) {
@@ -93,6 +96,8 @@ router.post(
         link: `/dashboard/candidates/${application._id}`,
         emailTo: rec?.email,
         sendEmail: wantsEmail,
+        ctaLabel: 'View Candidate Profile',
+        eventKey: `rec-new-app:${application._id}`,
       })
     }
 

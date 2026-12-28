@@ -11,6 +11,7 @@ export interface INotification {
   read: boolean
   emailSent: boolean
   emailTo?: string
+  eventKey?: string
   createdAt: Date
   updatedAt: Date
 }
@@ -36,11 +37,13 @@ const notificationSchema = new Schema<NotificationDocument>(
     read: { type: Boolean, default: false },
     emailSent: { type: Boolean, default: false },
     emailTo: { type: String, trim: true },
+    eventKey: { type: String, trim: true },
   },
   { timestamps: true }
 )
 
 notificationSchema.index({ userId: 1, createdAt: -1 })
+notificationSchema.index({ userId: 1, eventKey: 1 }, { sparse: true })
 
 export const Notification = mongoose.model<NotificationDocument>(
   'Notification',

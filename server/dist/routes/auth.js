@@ -18,7 +18,7 @@ const registerSchema = zod_1.z.object({
     name: zod_1.z.string().min(2),
     email: zod_1.z.string().email(),
     password: zod_1.z.string().min(8),
-    role: zod_1.z.enum(['recruiter', 'candidate', 'admin']).default('candidate'),
+    role: zod_1.z.enum(['recruiter', 'candidate']).default('candidate'),
     organizationId: zod_1.z.string().optional(),
     companyName: zod_1.z.string().trim().min(2).optional(),
 });
@@ -46,6 +46,41 @@ function signToken(payload) {
     return jsonwebtoken_1.default.sign(payload, secret, { expiresIn });
 }
 const googleExchangeStore = new Map();
+const googlePendingStore = new Map();
+function pruneExpiredMap(store) {
+    const now = Date.now();
+    for (const [k, v] of store.entries()) {
+        if (v.expiresAt <= now)
+            store.delete(k);
+    }
+}
+function issueGoogleAuthPayload(user) {
+    const token = signToken({
+        userId: user._id.toString(),
+        role: user.role,
+        organizationId: user.organizationId?.toString() || '',
+    });
+    return {
+        token,
+        user: {
+            id: user._id,
+            name: user.name,
+            email: user.email,
+            role: user.role,
+            organizationId: user.organizationId?.toString(),
+        },
+    };
+}
+function createGoogleExchangeCode(user) {
+    pruneExpiredMap(googleExchangeStore);
+    const exchangeCode = crypto_1.default.randomBytes(24).toString('hex');
+    const payload = issueGoogleAuthPayload(user);
+    googleExchangeStore.set(exchangeCode, {
+        ...payload,
+        expiresAt: Date.now() + 60 * 1000,
+    });
+    return exchangeCode;
+}
 function getGoogleOAuthConfig() {
     const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
     const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
@@ -73,7 +108,7 @@ router.post('/register', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     let resolvedOrgId = organizationId && mongoose_1.default.Types.ObjectId.isValid(organizationId)
         ? new mongoose_1.default.Types.ObjectId(organizationId)
         : undefined;
-    if (!resolvedOrgId && (role === 'recruiter' || role === 'admin')) {
+    if (!resolvedOrgId && role === 'recruiter') {
         resolvedOrgId = await createWorkspaceOrg(userId, name, email, companyName);
     }
     const user = new User_1.User({
@@ -451,6 +486,20 @@ router.get('/google/callback', async (req, res) => {
         const normalizedEmail = profile.email.toLowerCase().trim();
         let user = await User_1.User.findOne({ email: normalizedEmail });
         if (!user) {
+            if (fromPath === '/login') {
+                pruneExpiredMap(googlePendingStore);
+                const setupToken = crypto_1.default.randomBytes(24).toString('hex');
+                const displayName = profile.name?.trim() || normalizedEmail.split('@')[0];
+                googlePendingStore.set(setupToken, {
+                    email: normalizedEmail,
+                    name: displayName,
+                    googleId: profile.sub,
+                    avatar: profile.picture,
+                    suggestedRole: role,
+                    expiresAt: Date.now() + 10 * 60 * 1000,
+                });
+                return res.redirect(`${clientUrl}/auth/google/callback?setup=${setupToken}`);
+            }
             const userId = new mongoose_1.default.Types.ObjectId();
             const displayName = profile.name?.trim() || normalizedEmail.split('@')[0];
             let orgId;
@@ -486,29 +535,7 @@ router.get('/google/callback', async (req, res) => {
             user.lastLogin = new Date();
             await user.save();
         }
-        const appToken = signToken({
-            userId: user._id.toString(),
-            role: user.role,
-            organizationId: user.organizationId?.toString() || '',
-        });
-        // Store a short-lived one-time code so the JWT is not exposed in redirect URLs
-        const exchangeCode = crypto_1.default.randomBytes(24).toString('hex');
-        const now = Date.now();
-        for (const [k, v] of googleExchangeStore.entries()) {
-            if (v.expiresAt <= now)
-                googleExchangeStore.delete(k);
-        }
-        googleExchangeStore.set(exchangeCode, {
-            token: appToken,
-            user: {
-                id: user._id,
-                name: user.name,
-                email: user.email,
-                role: user.role,
-                organizationId: user.organizationId?.toString(),
-            },
-            expiresAt: now + 60 * 1000,
-        });
+        const exchangeCode = createGoogleExchangeCode(user);
         return res.redirect(`${clientUrl}/auth/google/callback?code=${exchangeCode}`);
     }
     catch {
@@ -516,6 +543,76 @@ router.get('/google/callback', async (req, res) => {
         return res.redirect(`${clientUrl}${fromPath}?error=${msg}`);
     }
 });
+// GET /api/auth/google/pending — inspect pending Google onboarding session before role choice
+router.get('/google/pending', (req, res) => {
+    pruneExpiredMap(googlePendingStore);
+    const setupToken = typeof req.query.setup === 'string' ? req.query.setup : '';
+    const pending = setupToken ? googlePendingStore.get(setupToken) : undefined;
+    if (!pending || pending.expiresAt <= Date.now()) {
+        throw new errorHandler_1.CustomError('Google sign-up session expired. Please try again.', 400);
+    }
+    res.json({
+        success: true,
+        data: {
+            name: pending.name,
+            email: pending.email,
+            suggestedRole: pending.suggestedRole,
+        },
+    });
+});
+const completeGoogleSchema = zod_1.z.object({
+    setupToken: zod_1.z.string().min(10),
+    role: zod_1.z.enum(['recruiter', 'candidate']),
+    companyName: zod_1.z.string().trim().max(80).optional(),
+});
+// POST /api/auth/google/complete — finalize new Google account creation with chosen role
+router.post('/google/complete', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
+    const parsed = completeGoogleSchema.safeParse(req.body);
+    if (!parsed.success) {
+        throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
+    }
+    pruneExpiredMap(googlePendingStore);
+    const { setupToken, role, companyName } = parsed.data;
+    const pending = googlePendingStore.get(setupToken);
+    googlePendingStore.delete(setupToken);
+    if (!pending || pending.expiresAt <= Date.now()) {
+        throw new errorHandler_1.CustomError('Google sign-up session expired. Please try again.', 400);
+    }
+    let user = await User_1.User.findOne({ email: pending.email });
+    if (user) {
+        if (!user.isActive) {
+            throw new errorHandler_1.CustomError('Account is deactivated', 403);
+        }
+        if (!user.googleId && pending.googleId)
+            user.googleId = pending.googleId;
+        if (!user.avatar && pending.avatar)
+            user.avatar = pending.avatar;
+        user.lastLogin = new Date();
+        await user.save();
+    }
+    else {
+        const userId = new mongoose_1.default.Types.ObjectId();
+        let orgId;
+        if (role === 'recruiter') {
+            orgId = await createWorkspaceOrg(userId, pending.name, pending.email, companyName);
+        }
+        user = new User_1.User({
+            _id: userId,
+            email: pending.email,
+            name: pending.name,
+            password: crypto_1.default.randomBytes(32).toString('hex'),
+            role,
+            organizationId: orgId,
+            googleId: pending.googleId,
+            authProvider: 'google',
+            avatar: pending.avatar,
+            lastLogin: new Date(),
+        });
+        await user.save();
+    }
+    const payload = issueGoogleAuthPayload(user);
+    res.status(201).json({ success: true, ...payload });
+}));
 // POST /api/auth/google/exchange
 router.post('/google/exchange', (req, res) => {
     const code = typeof req.body?.code === 'string' ? req.body.code : '';

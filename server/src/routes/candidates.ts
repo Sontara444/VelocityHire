@@ -466,6 +466,21 @@ router.patch(
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Application not found', 404)
 
+    const existingApp = await Application.findOne({
+      _id: req.params.id,
+      organizationId,
+    })
+      .populate('candidateId', 'name email')
+      .populate('jobId', 'title')
+
+    if (!existingApp) {
+      throw new CustomError('Application not found', 404)
+    }
+
+    if (existingApp.stage === stage) {
+      return res.json({ success: true, data: existingApp })
+    }
+
     const application = await Application.findOneAndUpdate(
       {
         _id: req.params.id,
@@ -494,15 +509,46 @@ router.patch(
 
     const cand = application.candidateId as unknown as { _id: string; name?: string; email?: string } | null
     const job = application.jobId as unknown as { title?: string } | null
+    const roleTitle = job?.title || 'Role'
     if (cand?._id) {
-      await notifyUser({
-        userId: cand._id,
-        type: 'stage',
-        title: `Application Update — ${job?.title || 'Role'}`,
-        message: `Your application status has been updated to "${stage}".`,
-        link: `/candidate/applications/${application._id}`,
-        emailTo: cand.email,
-      })
+      if (stage === 'hired') {
+        await notifyUser({
+          userId: cand._id,
+          type: 'stage',
+          title: `Job Offer Update — ${roleTitle}`,
+          message: `Congratulations${cand.name ? ` ${cand.name}` : ''}! You have been selected for an offer for the ${roleTitle} position. View your application for next steps.`,
+          link: `/candidate/applications/${application._id}`,
+          emailTo: cand.email,
+          sendEmail: true,
+          respectPreferences: false,
+          ctaLabel: 'View Offer Details',
+          eventKey: `stage-hired:${application._id}`,
+        })
+      } else if (stage === 'rejected') {
+        await notifyUser({
+          userId: cand._id,
+          type: 'stage',
+          title: `Application Update — ${roleTitle}`,
+          message: `Thank you for applying for ${roleTitle}. After careful consideration, we will not be moving forward with your application at this time.`,
+          link: `/candidate/applications/${application._id}`,
+          emailTo: cand.email,
+          sendEmail: true,
+          respectPreferences: false,
+          ctaLabel: 'View Application',
+          eventKey: `stage-rejected:${application._id}`,
+        })
+      } else {
+        // Routine pipeline updates stay as in-app notifications only
+        await notifyUser({
+          userId: cand._id,
+          type: 'stage',
+          title: `Application Update — ${roleTitle}`,
+          message: `Your application status has been updated to "${stage}".`,
+          link: `/candidate/applications/${application._id}`,
+          emailTo: cand.email,
+          sendEmail: false,
+        })
+      }
     }
 
     res.json({ success: true, data: application })

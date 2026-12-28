@@ -104,7 +104,7 @@ router.post('/generate-description', (0, auth_1.requireRole)('recruiter', 'admin
     res.json({ success: true, data: generated });
 }));
 // GET /api/jobs
-router.get('/', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
+router.get('/', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId) {
         return res.json({
@@ -169,7 +169,7 @@ router.post('/', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler
     res.status(201).json({ success: true, data: job });
 }));
 // GET /api/jobs/:id
-router.get('/:id', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
+router.get('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Job not found', 404);
@@ -211,7 +211,7 @@ router.delete('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHa
     res.json({ success: true, message: 'Job closed successfully', data: job });
 }));
 // GET /api/jobs/:id/applications
-router.get('/:id/applications', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
+router.get('/:id/applications', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Job not found', 404);

@@ -7,7 +7,7 @@ import {
   LayoutDashboard, Users, Briefcase, ClipboardCheck, Video, BarChart3,
   Settings, Zap, Bell, Search, ChevronDown, LogOut, Menu, X,
 } from 'lucide-react'
-import { getUser, getToken, clearAuth, AUTH_CHANGE_EVENT, type AuthUser } from '@/lib/auth'
+import { getUser, getToken, clearAuth, saveAuth, AUTH_CHANGE_EVENT, type AuthUser } from '@/lib/auth'
 import { apiFetch } from '@/lib/api'
 import { useAutoRefresh } from '@/lib/useAutoRefresh'
 import { useClickOutside } from '@/lib/useClickOutside'
@@ -66,7 +66,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
       router.replace('/login')
       return
     }
-    if (storedUser.role === 'candidate') {
+    if (storedUser.role !== 'recruiter' && storedUser.role !== 'admin') {
       router.replace('/candidate')
       return
     }
@@ -85,13 +85,41 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
   useEffect(() => {
     if (!authorized) return
-    apiFetch<{ success: boolean; user?: { preferences?: { appearance?: AppearancePrefs } } }>('/api/auth/me')
+    apiFetch<{
+      success: boolean
+      user?: {
+        _id: string
+        name: string
+        email: string
+        role: 'recruiter' | 'candidate' | 'admin'
+        organizationId?: { _id?: string } | string | null
+        preferences?: { appearance?: AppearancePrefs }
+      }
+    }>('/api/auth/me')
       .then(res => {
+        if (res.user && res.user.role !== 'recruiter' && res.user.role !== 'admin') {
+          const token = getToken()
+          if (token) {
+            const orgId =
+              res.user.organizationId && typeof res.user.organizationId === 'object'
+                ? res.user.organizationId._id
+                : (res.user.organizationId ?? undefined)
+            saveAuth(token, {
+              id: res.user._id,
+              name: res.user.name,
+              email: res.user.email,
+              role: res.user.role,
+              organizationId: orgId,
+            })
+          }
+          router.replace('/candidate')
+          return
+        }
         const appearance = res.user?.preferences?.appearance
         if (appearance) saveAppearancePrefs(appearance)
       })
       .catch(() => {})
-  }, [authorized])
+  }, [authorized, router])
 
   const refreshNotifications = useCallback(() => {
     apiFetch<{ success: boolean; data: typeof notifications; unreadCount: number }>('/api/notifications?limit=15')

@@ -14,7 +14,7 @@ const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'
 
 export default function SignupPage() {
   const router = useRouter()
-  const [role, setRole] = useState<Role>('recruiter')
+  const [role, setRole] = useState<Role>('candidate')
   const [name, setName] = useState('')
   const [companyName, setCompanyName] = useState('')
   const [email, setEmail] = useState('')
@@ -32,7 +32,12 @@ export default function SignupPage() {
       router.replace(user.role === 'candidate' ? '/candidate' : '/dashboard')
       return
     }
-    const qErr = new URLSearchParams(window.location.search).get('error')
+    const params = new URLSearchParams(window.location.search)
+    const qRole = params.get('role')
+    if (qRole === 'recruiter' || qRole === 'candidate') {
+      setRole(qRole)
+    }
+    const qErr = params.get('error')
     if (qErr) {
       setError(qErr)
       window.history.replaceState(null, '', window.location.pathname)
@@ -156,7 +161,7 @@ export default function SignupPage() {
 
           {/* Role toggle */}
           <div className="mt-8 bg-[#F5F3EF] rounded-xl p-1 flex">
-            {(['recruiter', 'candidate'] as Role[]).map(r => (
+            {(['candidate', 'recruiter'] as Role[]).map(r => (
               <button
                 key={r}
                 type="button"

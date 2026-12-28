@@ -53,7 +53,9 @@ const notificationSchema = new mongoose_1.Schema({
     read: { type: Boolean, default: false },
     emailSent: { type: Boolean, default: false },
     emailTo: { type: String, trim: true },
+    eventKey: { type: String, trim: true },
 }, { timestamps: true });
 notificationSchema.index({ userId: 1, createdAt: -1 });
+notificationSchema.index({ userId: 1, eventKey: 1 }, { sparse: true });
 exports.Notification = mongoose_1.default.model('Notification', notificationSchema);
 //# sourceMappingURL=Notification.js.map

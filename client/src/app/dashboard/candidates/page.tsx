@@ -315,13 +315,15 @@ function CandidatesContent() {
     try {
       const res = await apiFetch<{
         success: boolean
-        data?: { emailSent?: boolean; devAssessmentUrl?: string }
+        data?: { emailSent?: boolean; alreadyInvited?: boolean; devAssessmentUrl?: string }
       }>(`/api/assessments/${selectedAssessId}/assign`, {
         method: 'POST',
         body: JSON.stringify({ applicationId: assessTarget._id }),
       })
       setAssessTarget(null)
-      if (res.data?.emailSent) {
+      if (res.data?.alreadyInvited) {
+        setActionNotice('Assessment invitation was already emailed to this candidate')
+      } else if (res.data?.emailSent) {
         setActionNotice('Assessment assigned and invite email sent to candidate')
       } else {
         setActionNotice('Assessment assigned')

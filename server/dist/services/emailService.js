@@ -45,7 +45,7 @@ async function sendPasswordResetEmail(to, name, resetUrl) {
     const html = `
     <div style="font-family:system-ui,sans-serif;max-width:520px;margin:auto;padding:24px;border:1px solid #E8E4DD;border-radius:12px;">
       <h2 style="color:#0F766E;margin:0 0 12px;">Reset your VelocityHire password</h2>
-      <p style="color:#1C1C1C;font-size:14px;line-height:1.6;">Hi ${name},</p>
+      <p style="color:#1C1C1C;font-size:14px;line-height:1.6;">Hi ${escapeHtml(name)},</p>
       <p style="color:#6B6B6B;font-size:14px;line-height:1.6;">We received a request to reset your password. Click below within 30 minutes to choose a new password:</p>
       <p style="margin:24px 0;"><a href="${resetUrl}" style="background:#0F766E;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600;">Reset Password</a></p>
       <p style="color:#9CA3AF;font-size:12px;">If you did not request this, you can safely ignore this email.</p>
@@ -97,13 +97,23 @@ async function sendAssessmentInviteEmail(params) {
     return sendViaResend(to, `Assessment Invitation: ${assessmentTitle}${jobTitle ? ` — ${jobTitle}` : ''}`, html);
 }
 async function notifyUser(params) {
-    const { userId, type, title, message, link, emailTo, sendEmail = true } = params;
+    const { userId, type, title, message, link, emailTo, sendEmail = true, logEmailSent, respectPreferences = true, ctaLabel = 'Open in VelocityHire', eventKey, } = params;
+    if (eventKey && typeof Notification_1.Notification.exists === 'function') {
+        try {
+            const alreadySent = await Notification_1.Notification.exists({ userId, eventKey });
+            if (alreadySent)
+                return;
+        }
+        catch {
+            // Non-fatal fallback
+        }
+    }
     let allowEmail = sendEmail;
     let allowInApp = true;
     try {
         const recipient = await User_1.User.findById(userId).select('preferences').lean();
         const prefs = recipient?.preferences;
-        if (prefs?.notifications) {
+        if (respectPreferences && prefs?.notifications) {
             if (type === 'application' && prefs.notifications.newApplication === false)
                 allowEmail = false;
             if (type === 'assessment' && prefs.notifications.assessmentComplete === false)
@@ -121,11 +131,12 @@ async function notifyUser(params) {
     }
     let emailSent = false;
     if (allowEmail && emailTo) {
+        const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
         const html = `
-      <div style="font-family:system-ui,sans-serif;max-width:520px;margin:auto;padding:24px;border:1px solid #E8E4DD;border-radius:12px;">
-        <h2 style="color:#0F766E;margin:0 0 8px;">${title}</h2>
-        <p style="color:#1C1C1C;font-size:14px;line-height:1.6;">${message}</p>
-        ${link ? `<p style="margin-top:20px;"><a href="${process.env.CLIENT_URL || 'http://localhost:3000'}${link}" style="background:#0F766E;color:#fff;padding:9px 16px;border-radius:8px;text-decoration:none;font-size:13px;">Open in VelocityHire</a></p>` : ''}
+      <div style="font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:auto;padding:24px;border:1px solid #E8E4DD;border-radius:12px;background:#ffffff;">
+        <h2 style="color:#0F766E;margin:0 0 8px;">${escapeHtml(title)}</h2>
+        <p style="color:#1C1C1C;font-size:14px;line-height:1.6;">${escapeHtml(message)}</p>
+        ${link ? `<p style="margin-top:20px;"><a href="${clientUrl}${link}" style="display:inline-block;background:#0F766E;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-size:13px;font-weight:600;">${escapeHtml(ctaLabel)}</a></p>` : ''}
       </div>
     `;
         emailSent = await sendViaResend(emailTo, title, html);
@@ -139,8 +150,9 @@ async function notifyUser(params) {
             title,
             message,
             link,
-            emailSent,
+            emailSent: logEmailSent ?? emailSent,
             emailTo,
+            ...(eventKey ? { eventKey } : {}),
         });
     }
     catch {

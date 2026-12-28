@@ -23,5 +23,9 @@ export declare function notifyUser(params: {
     link?: string;
     emailTo?: string;
     sendEmail?: boolean;
+    logEmailSent?: boolean;
+    respectPreferences?: boolean;
+    ctaLabel?: string;
+    eventKey?: string;
 }): Promise<void>;
 //# sourceMappingURL=emailService.d.ts.map

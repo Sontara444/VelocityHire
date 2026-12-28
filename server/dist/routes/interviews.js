@@ -104,6 +104,9 @@ async function notifyCandidateForInterview(opts) {
         message: opts.message,
         link: opts.link,
         emailTo: cand?.email,
+        respectPreferences: false,
+        ctaLabel: opts.ctaLabel ?? 'View Interview',
+        eventKey: opts.eventKey,
     });
 }
 const scheduleSchema = zod_1.z.object({
@@ -267,6 +270,8 @@ router.post('/', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler
         titlePrefix: 'Interview Scheduled',
         message: `Your ${parsed.data.type.toUpperCase()} interview${interview.scheduledAt ? ` is scheduled for ${interview.scheduledAt.toLocaleString()}` : ' is ready'}.`,
         link: `/candidate/interview/${interview._id}`,
+        ctaLabel: 'Open Interview',
+        eventKey: `iv-scheduled:${interview._id}`,
     });
     res.status(201).json({ success: true, data: interview });
 }));
@@ -285,7 +290,7 @@ router.put('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandl
     if (!parsed.success) {
         throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
     }
-    await findAuthorizedInterview(req.params.id, req.user);
+    const existing = await findAuthorizedInterview(req.params.id, req.user);
     const updateData = { ...parsed.data };
     if (parsed.data.scheduledAt !== undefined) {
         updateData.scheduledAt = new Date(parsed.data.scheduledAt);
@@ -294,14 +299,32 @@ router.put('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandl
     if (!interview) {
         throw new errorHandler_1.CustomError('Interview not found', 404);
     }
-    const scheduleChanged = parsed.data.scheduledAt !== undefined || parsed.data.type !== undefined;
-    if (scheduleChanged && interview.status !== 'completed' && interview.status !== 'cancelled') {
+    const prevTime = existing.scheduledAt ? new Date(existing.scheduledAt).getTime() : null;
+    const nextTime = interview.scheduledAt ? new Date(interview.scheduledAt).getTime() : null;
+    const scheduleActuallyChanged = prevTime !== nextTime || existing.type !== interview.type;
+    const justCancelled = existing.status !== 'cancelled' && interview.status === 'cancelled';
+    if (justCancelled) {
+        await notifyCandidateForInterview({
+            candidateId: interview.candidateId,
+            jobId: interview.jobId,
+            titlePrefix: 'Interview Cancelled',
+            message: `Your ${interview.type.toUpperCase()} interview${interview.scheduledAt ? ` scheduled for ${interview.scheduledAt.toLocaleString()}` : ''} has been cancelled.`,
+            link: `/candidate/interview`,
+            ctaLabel: 'View Interviews',
+            eventKey: `iv-cancelled:${interview._id}`,
+        });
+    }
+    else if (scheduleActuallyChanged &&
+        interview.status !== 'completed' &&
+        interview.status !== 'cancelled') {
         await notifyCandidateForInterview({
             candidateId: interview.candidateId,
             jobId: interview.jobId,
             titlePrefix: 'Interview Rescheduled',
             message: `Your ${interview.type.toUpperCase()} interview${interview.scheduledAt ? ` has been rescheduled to ${interview.scheduledAt.toLocaleString()}` : ' details have been updated'}.`,
             link: `/candidate/interview/${interview._id}`,
+            ctaLabel: 'Open Interview',
+            eventKey: `iv-rescheduled:${interview._id}:${interview.type}:${nextTime ?? 'none'}`,
         });
     }
     res.json({ success: true, data: interview });
@@ -320,6 +343,8 @@ router.delete('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHa
             titlePrefix: 'Interview Cancelled',
             message: `Your ${interview.type.toUpperCase()} interview${interview.scheduledAt ? ` scheduled for ${interview.scheduledAt.toLocaleString()}` : ''} has been cancelled.`,
             link: `/candidate/interview`,
+            ctaLabel: 'View Interviews',
+            eventKey: `iv-cancelled:${interview._id}`,
         });
     }
     res.json({ success: true, message: 'Interview cancelled' });

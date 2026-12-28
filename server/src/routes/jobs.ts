@@ -129,6 +129,7 @@ router.post(
 // GET /api/jobs
 router.get(
   '/',
+  requireRole('recruiter', 'admin'),
   asyncWrapper(async (req: Request, res: Response) => {
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) {
@@ -211,6 +212,7 @@ router.post(
 // GET /api/jobs/:id
 router.get(
   '/:id',
+  requireRole('recruiter', 'admin'),
   asyncWrapper(async (req: Request, res: Response) => {
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Job not found', 404)
@@ -283,6 +285,7 @@ router.delete(
 // GET /api/jobs/:id/applications
 router.get(
   '/:id/applications',
+  requireRole('recruiter', 'admin'),
   asyncWrapper(async (req: Request, res: Response) => {
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Job not found', 404)

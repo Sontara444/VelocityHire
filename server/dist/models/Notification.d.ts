@@ -9,6 +9,7 @@ export interface INotification {
     read: boolean;
     emailSent: boolean;
     emailTo?: string;
+    eventKey?: string;
     createdAt: Date;
     updatedAt: Date;
 }

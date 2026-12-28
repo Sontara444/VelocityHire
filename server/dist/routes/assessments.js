@@ -10,7 +10,9 @@ const zod_1 = require("zod");
 const uuid_1 = require("uuid");
 const Assessment_1 = require("../models/Assessment");
 const Application_1 = require("../models/Application");
+const Job_1 = require("../models/Job");
 const Organization_1 = require("../models/Organization");
+const User_1 = require("../models/User");
 const auth_1 = require("../middleware/auth");
 const errorHandler_1 = require("../middleware/errorHandler");
 const aiService_1 = require("../services/aiService");
@@ -82,6 +84,42 @@ async function evaluateAndSaveAssessmentSubmission(params) {
         appDoc.assessmentStatus = 'completed';
         appDoc.assessmentCompletedAt = new Date();
         await appDoc.save();
+        try {
+            const [candUser, jobDoc] = await Promise.all([
+                User_1.User.findById(appDoc.candidateId).select('name').lean(),
+                appDoc.jobId
+                    ? Job_1.Job.findById(appDoc.jobId).select('title recruiterId').lean()
+                    : Promise.resolve(null),
+            ]);
+            const recruiter = jobDoc?.recruiterId
+                ? await User_1.User.findById(jobDoc.recruiterId).select('email preferences isActive').lean()
+                : await User_1.User.findOne({
+                    organizationId: appDoc.organizationId,
+                    role: { $in: ['recruiter', 'admin'] },
+                    isActive: true,
+                })
+                    .select('email preferences isActive')
+                    .lean();
+            if (recruiter && recruiter.isActive !== false) {
+                const wantsEmail = recruiter.preferences?.notifications?.assessmentComplete !== false;
+                const candName = candUser?.name || 'Candidate';
+                const roleLabel = jobDoc?.title || 'Open Role';
+                await (0, emailService_1.notifyUser)({
+                    userId: recruiter._id,
+                    type: 'assessment',
+                    title: `Assessment Completed — ${candName}`,
+                    message: `${candName} completed "${assessment.title}" for ${roleLabel} with ${scorePercent}% (${passed ? 'Passed' : 'Did not pass'}).`,
+                    link: `/dashboard/candidates/${appDoc._id}`,
+                    emailTo: recruiter.email,
+                    sendEmail: wantsEmail,
+                    ctaLabel: 'Review Candidate Report',
+                    eventKey: `assess-completed:${appDoc._id}:${assessment._id}`,
+                });
+            }
+        }
+        catch {
+            // Non-fatal: recruiter notification error must not fail candidate submission
+        }
     }
     return {
         score: scorePercent,
@@ -384,7 +422,7 @@ router.get('/me', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     res.json({ success: true, data: { pending, completed, expired } });
 }));
 // GET /api/assessments/:id
-router.get('/:id', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
+router.get('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Assessment not found', 404);
@@ -473,7 +511,8 @@ router.post('/:id/assign', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
     if (!assessment.isActive) {
         throw new errorHandler_1.CustomError('Cannot assign an inactive assessment', 400);
     }
-    const existingApp = await Application_1.Application.findOne({ _id: applicationId, organizationId });
+    const existingApp = await Application_1.Application.findOne({ _id: applicationId, organizationId })
+        .select('+assessmentInvite.tokenHash');
     if (!existingApp) {
         throw new errorHandler_1.CustomError('Application not found', 404);
     }
@@ -482,28 +521,50 @@ router.post('/:id/assign', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
         String(existingApp.assessmentId) === String(assessment._id)) {
         throw new errorHandler_1.CustomError('Candidate has already completed this assessment', 409);
     }
+    const isSameAssessment = Boolean(existingApp.assessmentId) &&
+        String(existingApp.assessmentId) === String(assessment._id);
+    const existingExpiresAt = existingApp.assessmentInvite?.expiresAt
+        ? new Date(existingApp.assessmentInvite.expiresAt)
+        : null;
+    const hasUnexpiredInvite = isSameAssessment &&
+        existingApp.assessmentStatus !== 'completed' &&
+        existingApp.assessmentInvite?.emailSent === true &&
+        (!existingExpiresAt || existingExpiresAt.getTime() > Date.now()) &&
+        req.body?.resend !== true;
+    if (hasUnexpiredInvite) {
+        return res.json({
+            success: true,
+            message: 'Assessment invitation was already emailed to this candidate',
+            data: {
+                assessment: assessment._id,
+                application: existingApp._id,
+                emailSent: false,
+                alreadyInvited: true,
+            },
+        });
+    }
     const now = new Date();
     const rawInviteToken = crypto_1.default.randomBytes(32).toString('hex');
     const tokenHash = hashInviteToken(rawInviteToken);
     const inviteExpiresAt = assessment.dueDate
         ? new Date(assessment.dueDate)
         : new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
-    const application = await Application_1.Application.findOneAndUpdate({ _id: applicationId, organizationId }, {
+    const preserveInProgress = isSameAssessment && existingApp.assessmentStatus === 'in_progress';
+    const updateQuery = {
         $set: {
             stage: 'assessment',
             assessmentId: assessment._id,
-            assessmentStatus: 'not_started',
-            assessmentAssignedAt: now,
+            assessmentStatus: preserveInProgress ? 'in_progress' : 'not_started',
+            assessmentAssignedAt: existingApp.assessmentAssignedAt ?? now,
             assessmentInvite: {
                 tokenHash,
                 sentAt: now,
                 expiresAt: inviteExpiresAt,
+                ...(existingApp.assessmentInvite?.openedAt
+                    ? { openedAt: existingApp.assessmentInvite.openedAt }
+                    : {}),
                 emailSent: false,
             },
-        },
-        $unset: {
-            assessmentStartedAt: 1,
-            assessmentCompletedAt: 1,
         },
         $push: {
             stageHistory: {
@@ -512,7 +573,14 @@ router.post('/:id/assign', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
                 changedBy: req.user.userId,
             },
         },
-    }, { new: true })
+    };
+    if (!preserveInProgress) {
+        updateQuery.$unset = {
+            assessmentStartedAt: 1,
+            assessmentCompletedAt: 1,
+        };
+    }
+    const application = await Application_1.Application.findOneAndUpdate({ _id: applicationId, organizationId }, updateQuery, { new: true })
         .populate('candidateId', 'name email')
         .populate('jobId', 'title');
     if (!application) {
@@ -554,6 +622,8 @@ router.post('/:id/assign', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
             link: `/candidate/assessments/${assessment._id}?applicationId=${application._id}`,
             emailTo: cand.email,
             sendEmail: false,
+            logEmailSent: emailSent,
+            eventKey: `assess-assigned:${application._id}:${assessment._id}:${rawInviteToken.slice(0, 12)}`,
         });
     }
     res.json({

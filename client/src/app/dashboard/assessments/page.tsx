@@ -310,12 +310,14 @@ export default function DashboardAssessmentsPage() {
     try {
       const res = await apiFetch<{
         success: boolean
-        data?: { emailSent?: boolean; devAssessmentUrl?: string }
+        data?: { emailSent?: boolean; alreadyInvited?: boolean; devAssessmentUrl?: string }
       }>(`/api/assessments/${assignTarget._id}/assign`, {
         method: 'POST',
         body: JSON.stringify({ applicationId: selectedAppId }),
       })
-      if (res.data?.emailSent) {
+      if (res.data?.alreadyInvited) {
+        setAssignMsg('Assessment invitation was already emailed to this candidate.')
+      } else if (res.data?.emailSent) {
         setAssignMsg('Assessment assigned and invitation email sent to candidate.')
       } else {
         setAssignMsg('Assessment assigned and candidate moved to Assessment stage.')
