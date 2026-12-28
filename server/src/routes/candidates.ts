@@ -10,6 +10,7 @@ import { analyzeResume, rankCandidates, hasConfiguredKey } from '../services/aiS
 import { resolveOrgId } from '../utils/organization'
 import { notifyUser } from '../services/emailService'
 import { syncJobCounters } from '../utils/jobCounters'
+import { deriveAssessmentStatus } from '../utils/assessmentHelpers'
 
 const router = Router()
 
@@ -409,9 +410,14 @@ router.get(
       Application.countDocuments(filter),
     ])
 
+    const enriched = applications.map((app) => ({
+      ...app.toObject(),
+      assessmentStatus: deriveAssessmentStatus(app),
+    }))
+
     res.json({
       success: true,
-      data: applications,
+      data: enriched,
       pagination: {
         page: pageNum,
         limit: limitNum,
@@ -553,6 +559,7 @@ router.get(
     })
       .populate('candidateId', 'name email avatar createdAt')
       .populate('jobId', 'title department location type skills')
+      .populate('assessmentId', 'title type passingScore timeLimit')
       .populate('notes.recruiterId', 'name avatar')
       .populate('stageHistory.changedBy', 'name')
 
@@ -564,8 +571,15 @@ router.get(
       applicationId: application._id,
     }).sort({ createdAt: -1 })
 
+    const assessmentStatus = deriveAssessmentStatus(application)
+    const appObj = application.toObject()
+
     const report = {
-      application,
+      application: {
+        ...appObj,
+        assessmentStatus,
+      },
+      assessmentStatus,
       scores: application.scores,
       aiAnalysis: application.aiAnalysis,
       stageHistory: application.stageHistory,

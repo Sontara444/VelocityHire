@@ -1,10 +1,23 @@
 import mongoose, { Document } from 'mongoose';
+export type AssessmentAttemptStatus = 'not_started' | 'in_progress' | 'completed';
+export interface IAssessmentInvite {
+    tokenHash?: string;
+    sentAt?: Date;
+    expiresAt?: Date;
+    openedAt?: Date;
+    emailSent?: boolean;
+}
 export interface IApplication {
     candidateId: mongoose.Types.ObjectId;
     jobId: mongoose.Types.ObjectId;
     assessmentId?: mongoose.Types.ObjectId;
     organizationId: mongoose.Types.ObjectId;
     stage: 'applied' | 'screened' | 'assessment' | 'interview' | 'shortlisted' | 'hired' | 'rejected';
+    assessmentStatus?: AssessmentAttemptStatus;
+    assessmentAssignedAt?: Date;
+    assessmentStartedAt?: Date;
+    assessmentCompletedAt?: Date;
+    assessmentInvite?: IAssessmentInvite;
     scores: {
         resume?: number;
         assessment?: number;

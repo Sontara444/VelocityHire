@@ -1,5 +1,15 @@
 import mongoose, { Document, Schema } from 'mongoose'
 
+export type AssessmentAttemptStatus = 'not_started' | 'in_progress' | 'completed'
+
+export interface IAssessmentInvite {
+  tokenHash?: string
+  sentAt?: Date
+  expiresAt?: Date
+  openedAt?: Date
+  emailSent?: boolean
+}
+
 export interface IApplication {
   candidateId: mongoose.Types.ObjectId
   jobId: mongoose.Types.ObjectId
@@ -13,6 +23,11 @@ export interface IApplication {
     | 'shortlisted'
     | 'hired'
     | 'rejected'
+  assessmentStatus?: AssessmentAttemptStatus
+  assessmentAssignedAt?: Date
+  assessmentStartedAt?: Date
+  assessmentCompletedAt?: Date
+  assessmentInvite?: IAssessmentInvite
   scores: {
     resume?: number
     assessment?: number
@@ -81,6 +96,26 @@ const applicationSchema = new Schema<ApplicationDocument>(
       ],
       default: 'applied',
     },
+    assessmentStatus: {
+      type: String,
+      enum: ['not_started', 'in_progress', 'completed'],
+    },
+    assessmentAssignedAt: {
+      type: Date,
+    },
+    assessmentStartedAt: {
+      type: Date,
+    },
+    assessmentCompletedAt: {
+      type: Date,
+    },
+    assessmentInvite: {
+      tokenHash: { type: String, select: false },
+      sentAt: { type: Date },
+      expiresAt: { type: Date },
+      openedAt: { type: Date },
+      emailSent: { type: Boolean },
+    },
     scores: {
       resume: { type: Number },
       assessment: { type: Number },
@@ -140,6 +175,7 @@ const applicationSchema = new Schema<ApplicationDocument>(
 
 applicationSchema.index({ jobId: 1, stage: 1 })
 applicationSchema.index({ candidateId: 1, jobId: 1 }, { unique: true })
+applicationSchema.index({ 'assessmentInvite.tokenHash': 1 }, { sparse: true })
 
 export const Application = mongoose.model<ApplicationDocument>(
   'Application',

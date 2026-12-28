@@ -52,16 +52,51 @@ interface CandidateApp {
   stage: string
 }
 
+interface AssignmentStatusRow {
+  applicationId: string
+  candidate: { _id: string; name: string; email: string } | null
+  job?: { _id: string; title: string } | null
+  stage: string
+  status: 'not_started' | 'in_progress' | 'completed'
+  score: number | null
+  passed: boolean | null
+  assignedAt?: string
+  startedAt?: string | null
+  completedAt?: string | null
+  emailSent?: boolean
+}
+
 interface ResultsResponse {
   assessment: { id: string; title: string; passingScore: number; totalPoints: number }
   results: Array<{
+    applicationId?: string
     candidate: { _id: string; name: string; email: string } | null
     score: number
     stage: string
+    status?: string
     appliedAt: string
     passed: boolean
   }>
-  summary: { total: number; passed: number; failed: number; averageScore: number }
+  assignments?: AssignmentStatusRow[]
+  summary: {
+    total: number
+    passed: number
+    failed: number
+    averageScore: number
+    assignedTotal?: number
+    notStarted?: number
+    inProgress?: number
+    completed?: number
+  }
+}
+
+const STATUS_BADGE: Record<
+  'not_started' | 'in_progress' | 'completed',
+  { label: string; style: string }
+> = {
+  not_started: { label: 'Not Started', style: 'bg-[#FFFBEB] text-[#D97706]' },
+  in_progress: { label: 'In Progress', style: 'bg-[#EFF6FF] text-[#2563EB]' },
+  completed:   { label: 'Completed',   style: 'bg-[#F0FDF4] text-[#16A34A]' },
 }
 
 const TYPE_STYLE: Record<string, string> = {
@@ -124,6 +159,7 @@ export default function DashboardAssessmentsPage() {
   const [selectedAppId, setSelectedAppId] = useState('')
   const [assigning, setAssigning] = useState(false)
   const [assignMsg, setAssignMsg] = useState('')
+  const [devAssessmentUrl, setDevAssessmentUrl] = useState('')
 
   // Results Modal
   const [resultsData, setResultsData] = useState<ResultsResponse | null>(null)
@@ -262,6 +298,7 @@ export default function DashboardAssessmentsPage() {
   const handleOpenAssign = (a: ApiAssessment) => {
     setAssignTarget(a)
     setAssignMsg('')
+    setDevAssessmentUrl('')
     setSelectedAppId(candidates[0]?._id ?? '')
   }
 
@@ -269,12 +306,21 @@ export default function DashboardAssessmentsPage() {
     if (!assignTarget || !selectedAppId) return
     setAssigning(true)
     setAssignMsg('')
+    setDevAssessmentUrl('')
     try {
-      await apiFetch(`/api/assessments/${assignTarget._id}/assign`, {
+      const res = await apiFetch<{
+        success: boolean
+        data?: { emailSent?: boolean; devAssessmentUrl?: string }
+      }>(`/api/assessments/${assignTarget._id}/assign`, {
         method: 'POST',
         body: JSON.stringify({ applicationId: selectedAppId }),
       })
-      setAssignMsg('Assessment assigned and candidate moved to Assessment stage.')
+      if (res.data?.emailSent) {
+        setAssignMsg('Assessment assigned and invitation email sent to candidate.')
+      } else {
+        setAssignMsg('Assessment assigned and candidate moved to Assessment stage.')
+        if (res.data?.devAssessmentUrl) setDevAssessmentUrl(res.data.devAssessmentUrl)
+      }
       await loadAll()
     } catch (e) {
       setAssignMsg(e instanceof Error ? e.message : 'Failed to assign')
@@ -649,7 +695,21 @@ export default function DashboardAssessmentsPage() {
                   </option>
                 ))}
               </select>
-              {assignMsg && <p className="text-xs bg-[#F0FDFA] text-[#0F766E] border border-[#99F6E4] rounded-lg px-3 py-2">{assignMsg}</p>}
+              {assignMsg && (
+                <div className="text-xs bg-[#F0FDFA] text-[#0F766E] border border-[#99F6E4] rounded-lg px-3 py-2 space-y-1.5">
+                  <p>{assignMsg}</p>
+                  {devAssessmentUrl && (
+                    <a
+                      href={devAssessmentUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-block font-medium underline text-[#0F766E]"
+                    >
+                      Open Email Start Assessment Link →
+                    </a>
+                  )}
+                </div>
+              )}
               <div className="flex justify-end gap-2">
                 <button onClick={() => setAssignTarget(null)} className="px-4 py-2 border border-[#E8E4DD] rounded-lg text-xs font-medium text-[#6B6B6B] cursor-pointer">Close</button>
                 <button onClick={handleAssignSubmit} disabled={assigning || !selectedAppId}
@@ -678,19 +738,19 @@ export default function DashboardAssessmentsPage() {
               </div>
               {loadingResults ? (
                 <div className="py-10 text-center text-xs text-[#6B6B6B]">Loading results…</div>
-              ) : !resultsData || resultsData.results.length === 0 ? (
+              ) : !resultsData || ((resultsData.assignments?.length ?? 0) === 0 && resultsData.results.length === 0) ? (
                 <div className="py-10 text-center">
                   <Users className="w-8 h-8 text-[#D1C9BB] mx-auto mb-2" strokeWidth={1.5} />
-                  <p className="text-sm text-[#6B6B6B]">No candidate submissions yet</p>
+                  <p className="text-sm text-[#6B6B6B]">No candidates assigned yet</p>
                 </div>
               ) : (
                 <>
                   <div className="grid grid-cols-4 gap-2 text-center">
                     {[
-                      ['Total', resultsData.summary.total],
-                      ['Passed', resultsData.summary.passed],
-                      ['Failed', resultsData.summary.failed],
-                      ['Avg', `${resultsData.summary.averageScore}%`],
+                      ['Assigned', resultsData.summary.assignedTotal ?? resultsData.summary.total],
+                      ['Not Started', resultsData.summary.notStarted ?? 0],
+                      ['In Progress', resultsData.summary.inProgress ?? 0],
+                      ['Completed', resultsData.summary.completed ?? resultsData.summary.total],
                     ].map(([label, val]) => (
                       <div key={String(label)} className="bg-[#FAF8F5] border border-[#E8E4DD] rounded-lg p-2.5">
                         <p className="text-base font-semibold text-[#1C1C1C]">{val}</p>
@@ -698,21 +758,48 @@ export default function DashboardAssessmentsPage() {
                       </div>
                     ))}
                   </div>
-                  <div className="divide-y divide-[#F5F3EF] max-h-60 overflow-y-auto">
-                    {resultsData.results.map((r, i) => (
-                      <div key={i} className="flex items-center justify-between py-2.5 text-xs">
-                        <div>
-                          <p className="font-medium text-[#1C1C1C]">{r.candidate?.name ?? 'Candidate'}</p>
-                          <p className="text-[#9CA3AF]">{r.candidate?.email ?? ''}</p>
+                  {resultsData.summary.total > 0 && (
+                    <div className="flex items-center justify-between text-xs text-[#6B6B6B] bg-[#F5F3EF] rounded-lg px-3 py-2">
+                      <span>Passed: <strong className="text-[#16A34A]">{resultsData.summary.passed}</strong></span>
+                      <span>Failed: <strong className="text-[#DC2626]">{resultsData.summary.failed}</strong></span>
+                      <span>Avg Score: <strong className="text-[#1C1C1C]">{resultsData.summary.averageScore}%</strong></span>
+                    </div>
+                  )}
+                  <div className="divide-y divide-[#F5F3EF] max-h-64 overflow-y-auto">
+                    {(resultsData.assignments && resultsData.assignments.length > 0
+                      ? resultsData.assignments
+                      : resultsData.results.map((r, i) => ({
+                          applicationId: r.applicationId ?? String(i),
+                          candidate: r.candidate,
+                          status: 'completed' as const,
+                          score: r.score,
+                          passed: r.passed,
+                          emailSent: false,
+                        }))
+                    ).map((row, i) => {
+                      const badge = STATUS_BADGE[row.status] ?? STATUS_BADGE.not_started
+                      return (
+                        <div key={row.applicationId ?? i} className="flex items-center justify-between py-2.5 text-xs gap-2">
+                          <div className="min-w-0">
+                            <p className="font-medium text-[#1C1C1C] truncate">{row.candidate?.name ?? 'Candidate'}</p>
+                            <p className="text-[#9CA3AF] truncate">{row.candidate?.email ?? ''}</p>
+                          </div>
+                          <div className="flex items-center gap-2 flex-shrink-0">
+                            <span className={`px-2 py-0.5 rounded-full font-medium ${badge.style}`}>
+                              {badge.label}
+                            </span>
+                            {row.status === 'completed' && row.score != null && (
+                              <>
+                                <span className="font-semibold text-[#1C1C1C]">{row.score}%</span>
+                                <span className={`px-2 py-0.5 rounded-full font-medium ${row.passed ? 'bg-[#F0FDF4] text-[#16A34A]' : 'bg-[#FEF2F2] text-[#DC2626]'}`}>
+                                  {row.passed ? 'Passed' : 'Failed'}
+                                </span>
+                              </>
+                            )}
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-[#1C1C1C]">{r.score}%</span>
-                          <span className={`px-2 py-0.5 rounded-full font-medium ${r.passed ? 'bg-[#F0FDF4] text-[#16A34A]' : 'bg-[#FEF2F2] text-[#DC2626]'}`}>
-                            {r.passed ? 'Passed' : 'Failed'}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </>
               )}

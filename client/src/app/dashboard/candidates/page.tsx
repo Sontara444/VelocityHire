@@ -26,8 +26,18 @@ interface ApiApplication {
   candidateId: { _id: string; name: string; email: string } | null
   jobId: CandidateJob | null
   stage: string
-  scores: { overall?: number }
+  assessmentStatus?: 'not_started' | 'in_progress' | 'completed' | null
+  scores: { overall?: number; assessment?: number }
   createdAt: string
+}
+
+const ASSESSMENT_STATUS_META: Record<
+  'not_started' | 'in_progress' | 'completed',
+  { label: string; color: string; bg: string }
+> = {
+  not_started: { label: 'Not Started', color: '#D97706', bg: '#FFFBEB' },
+  in_progress: { label: 'In Progress', color: '#2563EB', bg: '#EFF6FF' },
+  completed:   { label: 'Completed',   color: '#16A34A', bg: '#F0FDF4' },
 }
 
 interface FunnelItem { stage: string; count: number; rate: number }
@@ -136,6 +146,19 @@ function KanbanCard({ app }: { app: ApiApplication }) {
             </span>
           )}
         </div>
+        {app.assessmentStatus && (
+          <div className="mt-2">
+            <span
+              className="inline-block text-[10px] font-medium px-2 py-0.5 rounded-full"
+              style={{
+                color: ASSESSMENT_STATUS_META[app.assessmentStatus].color,
+                backgroundColor: ASSESSMENT_STATUS_META[app.assessmentStatus].bg,
+              }}
+            >
+              Assessment: {ASSESSMENT_STATUS_META[app.assessmentStatus].label}
+            </span>
+          </div>
+        )}
       </motion.div>
     </Link>
   )
@@ -198,6 +221,7 @@ function CandidatesContent() {
   const [selectedAssessId, setSelectedAssessId] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
   const [actionNotice, setActionNotice] = useState('')
+  const [devAssessUrl, setDevAssessUrl] = useState('')
 
   useEffect(() => {
     setJobFilter(searchParams.get('job') ?? 'all')
@@ -287,14 +311,25 @@ function CandidatesContent() {
   const handleSendAssessment = async () => {
     if (!assessTarget || !selectedAssessId) return
     setActionBusy(true)
+    setDevAssessUrl('')
     try {
-      await apiFetch(`/api/assessments/${selectedAssessId}/assign`, {
+      const res = await apiFetch<{
+        success: boolean
+        data?: { emailSent?: boolean; devAssessmentUrl?: string }
+      }>(`/api/assessments/${selectedAssessId}/assign`, {
         method: 'POST',
         body: JSON.stringify({ applicationId: assessTarget._id }),
       })
       setAssessTarget(null)
-      setActionNotice('Assessment assigned')
+      if (res.data?.emailSent) {
+        setActionNotice('Assessment assigned and invite email sent to candidate')
+      } else {
+        setActionNotice('Assessment assigned')
+        if (res.data?.devAssessmentUrl) setDevAssessUrl(res.data.devAssessmentUrl)
+      }
       await loadData()
+    } catch (e) {
+      setActionNotice(e instanceof Error ? e.message : 'Failed to assign assessment')
     } finally {
       setActionBusy(false)
     }
@@ -402,9 +437,21 @@ function CandidatesContent() {
       )}
 
       {actionNotice && (
-        <div className="mb-4 flex items-center justify-between bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E] rounded-lg px-4 py-2 text-xs">
-          <span>{actionNotice}</span>
-          <button onClick={() => setActionNotice('')} className="cursor-pointer"><X size={13} /></button>
+        <div className="mb-4 flex items-center justify-between gap-3 bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E] rounded-lg px-4 py-2 text-xs">
+          <div className="flex items-center gap-3 flex-wrap">
+            <span>{actionNotice}</span>
+            {devAssessUrl && (
+              <a
+                href={devAssessUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium underline text-[#0F766E]"
+              >
+                Open Start Assessment Link →
+              </a>
+            )}
+          </div>
+          <button onClick={() => { setActionNotice(''); setDevAssessUrl('') }} className="cursor-pointer"><X size={13} /></button>
         </div>
       )}
 
@@ -510,6 +557,14 @@ function CandidatesContent() {
                         <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: sc.color }} />
                         {sc.label}
                       </span>
+                      {app.assessmentStatus && (
+                        <p
+                          className="text-[10px] font-medium mt-1"
+                          style={{ color: ASSESSMENT_STATUS_META[app.assessmentStatus].color }}
+                        >
+                          Assessment: {ASSESSMENT_STATUS_META[app.assessmentStatus].label}
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-1 text-xs text-[#6B6B6B]">
                       <MapPin className="w-3 h-3 text-[#9CA3AF] flex-shrink-0" strokeWidth={1.5} />

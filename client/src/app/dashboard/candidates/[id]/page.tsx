@@ -25,7 +25,12 @@ interface ApiReport {
     _id: string
     candidateId: { _id: string; name: string; email: string; avatar?: string; createdAt: string }
     jobId: { _id: string; title: string; department: string; location: string; type: string; skills?: string[] }
+    assessmentId?: { _id: string; title: string; type: string; passingScore: number; timeLimit: number } | null
     stage: string
+    assessmentStatus?: 'not_started' | 'in_progress' | 'completed' | null
+    assessmentAssignedAt?: string
+    assessmentStartedAt?: string
+    assessmentCompletedAt?: string
     scores: { resume?: number; assessment?: number; interview?: number; overall?: number }
     aiAnalysis?: { recommendation: string; strengths: string[]; weaknesses: string[]; risks: string[]; fitScore: number }
     notes: { _id: string; recruiterId: { _id: string; name: string } | null; content: string; createdAt: string }[]
@@ -37,6 +42,7 @@ interface ApiReport {
     createdAt: string
     updatedAt: string
   }
+  assessmentStatus?: 'not_started' | 'in_progress' | 'completed' | null
   scores: { resume?: number; assessment?: number; interview?: number; overall?: number }
   aiAnalysis?: { recommendation: string; strengths: string[]; weaknesses: string[]; risks: string[]; fitScore: number }
   stageHistory: { stage: string; changedAt: string; changedBy: { name: string } | null }[]
@@ -338,16 +344,50 @@ function OverviewTab({ report }: { report: ApiReport }) {
 
 function AssessmentTab({ report }: { report: ApiReport }) {
   const score = report.scores.assessment
+  const status = report.assessmentStatus ?? report.application.assessmentStatus
+  const assignedAssessment = report.application.assessmentId
+  const passingScore = assignedAssessment?.passingScore ?? 70
 
   if (score == null) {
+    const isInProgress = status === 'in_progress'
+    const isNotStarted = status === 'not_started' || report.application.stage === 'assessment'
+    const badgeStyle = isInProgress
+      ? 'bg-[#EFF6FF] text-[#2563EB] border-[#BFDBFE]'
+      : isNotStarted
+        ? 'bg-[#FFFBEB] text-[#D97706] border-[#FDE68A]'
+        : 'bg-[#F5F3EF] text-[#6B6B6B] border-[#E8E4DD]'
+    const badgeLabel = isInProgress
+      ? 'In Progress'
+      : isNotStarted
+        ? 'Not Started'
+        : 'Not Assigned'
+
     return (
-      <div className="bg-white border border-[#E8E4DD] rounded-xl p-12 text-center shadow-sm">
+      <div className="bg-white border border-[#E8E4DD] rounded-xl p-10 text-center shadow-sm">
         <Award className="w-10 h-10 text-[#D1C9BB] mx-auto mb-3" strokeWidth={1.5} />
-        <p className="font-semibold text-[#1C1C1C]">Assessment not yet completed</p>
-        <p className="text-sm text-[#6B6B6B] mt-1">
-          {report.application.stage === 'assessment'
-            ? 'The candidate has a pending assessment'
-            : 'The candidate has not reached the assessment stage yet'}
+        <div className="mb-2">
+          <span className={`inline-block text-xs font-medium px-2.5 py-1 rounded-full border ${badgeStyle}`}>
+            {badgeLabel}
+          </span>
+        </div>
+        <p className="font-semibold text-[#1C1C1C]">
+          {isInProgress
+            ? 'Candidate has started the assessment'
+            : isNotStarted
+              ? 'Assessment assigned — waiting for candidate'
+              : 'Assessment not yet assigned'}
+        </p>
+        {assignedAssessment && (
+          <p className="text-xs text-[#6B6B6B] mt-1">
+            {assignedAssessment.title} · {assignedAssessment.type.toUpperCase()} · {assignedAssessment.timeLimit} min
+          </p>
+        )}
+        <p className="text-xs text-[#9CA3AF] mt-2">
+          {isInProgress && report.application.assessmentStartedAt
+            ? `Started ${fmtDate(report.application.assessmentStartedAt)}`
+            : isNotStarted && report.application.assessmentAssignedAt
+              ? `Sent ${fmtDate(report.application.assessmentAssignedAt)}`
+              : 'Assign an assessment from Assessments or the Candidates pipeline'}
         </p>
       </div>
     )
@@ -356,14 +396,27 @@ function AssessmentTab({ report }: { report: ApiReport }) {
   return (
     <div className="space-y-4">
       <div className="bg-white border border-[#E8E4DD] rounded-xl p-5 shadow-sm">
-        <div className="flex items-center justify-between mb-5">
-          <h3 className="text-sm font-semibold text-[#1C1C1C] flex items-center gap-2">
-            <Award className="w-4 h-4 text-[#0F766E]" strokeWidth={1.5} />Assessment Results
-          </h3>
-          <span className={`flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full border ${score >= 70 ? 'text-[#16A34A] bg-[#F0FDF4] border-[#BBF7D0]' : 'text-[#DC2626] bg-[#FEF2F2] border-[#FECACA]'}`}>
-            <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
-            {score >= 70 ? 'Passed' : 'Did not pass'}
-          </span>
+        <div className="flex items-center justify-between mb-5 flex-wrap gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-[#1C1C1C] flex items-center gap-2">
+              <Award className="w-4 h-4 text-[#0F766E]" strokeWidth={1.5} />
+              {assignedAssessment?.title ?? 'Assessment Results'}
+            </h3>
+            {report.application.assessmentCompletedAt && (
+              <p className="text-[11px] text-[#9CA3AF] mt-0.5">
+                Completed {fmtDate(report.application.assessmentCompletedAt)}
+              </p>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-[#F0FDF4] text-[#16A34A] border border-[#BBF7D0]">
+              Completed
+            </span>
+            <span className={`flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full border ${score >= passingScore ? 'text-[#16A34A] bg-[#F0FDF4] border-[#BBF7D0]' : 'text-[#DC2626] bg-[#FEF2F2] border-[#FECACA]'}`}>
+              <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
+              {score >= passingScore ? 'Passed' : 'Did not pass'}
+            </span>
+          </div>
         </div>
         <div className="flex items-stretch gap-0 bg-[#F5F3EF] rounded-xl overflow-hidden border border-[#E8E4DD]">
           <div className="flex-1 text-center p-5">
@@ -372,12 +425,12 @@ function AssessmentTab({ report }: { report: ApiReport }) {
           </div>
           <div className="w-px bg-[#E8E4DD]" />
           <div className="flex-1 text-center p-5">
-            <p className="text-2xl font-bold text-[#1C1C1C]">70%</p>
+            <p className="text-2xl font-bold text-[#1C1C1C]">{passingScore}%</p>
             <p className="text-xs text-[#6B6B6B] mt-1">Passing Score</p>
           </div>
           <div className="w-px bg-[#E8E4DD]" />
           <div className="flex-1 text-center p-5">
-            <p className="text-2xl font-bold text-[#1C1C1C]">{score >= 70 ? 'Pass' : 'Fail'}</p>
+            <p className="text-2xl font-bold text-[#1C1C1C]">{score >= passingScore ? 'Pass' : 'Fail'}</p>
             <p className="text-xs text-[#6B6B6B] mt-1">Result</p>
           </div>
         </div>

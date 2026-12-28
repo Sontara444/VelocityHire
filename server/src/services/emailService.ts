@@ -7,6 +7,15 @@ function hasResendKey(): boolean {
   return Boolean(key && !key.startsWith('your-') && key.trim().length > 10)
 }
 
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 async function sendViaResend(to: string, subject: string, html: string): Promise<boolean> {
   if (!hasResendKey()) return false
   try {
@@ -19,8 +28,12 @@ async function sendViaResend(to: string, subject: string, html: string): Promise
       },
       body: JSON.stringify({ from, to: [to], subject, html }),
     })
+    if (!res.ok) {
+      console.warn(`Email delivery via Resend failed (${res.status})`)
+    }
     return res.ok
-  } catch {
+  } catch (err) {
+    console.warn('Email delivery via Resend error:', err instanceof Error ? err.message : err)
     return false
   }
 }
@@ -50,13 +63,76 @@ export async function sendTeamInviteEmail(
 ): Promise<boolean> {
   const html = `
     <div style="font-family:system-ui,sans-serif;max-width:520px;margin:auto;padding:24px;border:1px solid #E8E4DD;border-radius:12px;">
-      <h2 style="color:#0F766E;margin:0 0 12px;">You&apos;re invited to ${orgName} on VelocityHire</h2>
-      <p style="color:#1C1C1C;font-size:14px;line-height:1.6;">Hi ${name},</p>
-      <p style="color:#6B6B6B;font-size:14px;line-height:1.6;">You&apos;ve been invited to join <strong>${orgName}</strong> as a hiring team member. Set your password below to get started:</p>
+      <h2 style="color:#0F766E;margin:0 0 12px;">You&apos;re invited to ${escapeHtml(orgName)} on VelocityHire</h2>
+      <p style="color:#1C1C1C;font-size:14px;line-height:1.6;">Hi ${escapeHtml(name)},</p>
+      <p style="color:#6B6B6B;font-size:14px;line-height:1.6;">You&apos;ve been invited to join <strong>${escapeHtml(orgName)}</strong> as a hiring team member. Set your password below to get started:</p>
       <p style="margin:24px 0;"><a href="${inviteUrl}" style="background:#0F766E;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600;">Accept Invitation</a></p>
     </div>
   `
   return sendViaResend(to, `Invitation to join ${orgName} on VelocityHire`, html)
+}
+
+export async function sendAssessmentInviteEmail(params: {
+  to: string
+  candidateName: string
+  assessmentTitle: string
+  assessmentType: string
+  timeLimit: number
+  passingScore: number
+  questionCount: number
+  jobTitle?: string
+  companyName?: string
+  dueDate?: Date
+  assessmentUrl: string
+}): Promise<boolean> {
+  const {
+    to,
+    candidateName,
+    assessmentTitle,
+    assessmentType,
+    timeLimit,
+    passingScore,
+    questionCount,
+    jobTitle,
+    companyName,
+    dueDate,
+    assessmentUrl,
+  } = params
+
+  const dueStr = dueDate
+    ? new Date(dueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+    : null
+
+  const html = `
+    <div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:auto;padding:28px;border:1px solid #E8E4DD;border-radius:14px;background:#ffffff;">
+      <div style="margin-bottom:18px;">
+        <span style="display:inline-block;background:#F0FDFA;color:#0F766E;border:1px solid #99F6E4;border-radius:999px;padding:4px 12px;font-size:12px;font-weight:600;">VelocityHire Assessment</span>
+      </div>
+      <h2 style="color:#1C1C1C;margin:0 0 10px;font-size:20px;">You&apos;re invited to take an assessment</h2>
+      <p style="color:#1C1C1C;font-size:14px;line-height:1.6;margin:0 0 12px;">Hi ${escapeHtml(candidateName || 'Candidate')},</p>
+      <p style="color:#6B6B6B;font-size:14px;line-height:1.6;margin:0 0 18px;">
+        ${companyName ? `<strong>${escapeHtml(companyName)}</strong> has` : 'The hiring team has'} invited you to complete <strong>${escapeHtml(assessmentTitle)}</strong>${jobTitle ? ` for the <strong>${escapeHtml(jobTitle)}</strong> role` : ''}.
+      </p>
+      <div style="background:#FAF8F5;border:1px solid #E8E4DD;border-radius:10px;padding:14px 16px;margin:0 0 22px;font-size:13px;color:#1C1C1C;">
+        <div style="margin-bottom:6px;"><span style="color:#6B6B6B;">Assessment:</span> <strong>${escapeHtml(assessmentTitle)}</strong></div>
+        <div style="margin-bottom:6px;"><span style="color:#6B6B6B;">Format:</span> ${escapeHtml(assessmentType.toUpperCase())} &middot; ${questionCount} questions</div>
+        <div style="margin-bottom:${dueStr ? '6px' : '0'};"><span style="color:#6B6B6B;">Time Limit:</span> ${timeLimit} minutes &middot; Passing Score: ${passingScore}%</div>
+        ${dueStr ? `<div><span style="color:#6B6B6B;">Due Date:</span> ${escapeHtml(dueStr)}</div>` : ''}
+      </div>
+      <p style="margin:0 0 22px;">
+        <a href="${assessmentUrl}" style="display:inline-block;background:#0F766E;color:#ffffff;padding:12px 22px;border-radius:8px;text-decoration:none;font-size:14px;font-weight:600;">Start Assessment</a>
+      </p>
+      <p style="color:#9CA3AF;font-size:12px;line-height:1.5;margin:0;">
+        If the button above doesn&apos;t work, copy and open this link in your browser:<br />
+        <a href="${assessmentUrl}" style="color:#0F766E;word-break:break-all;">${escapeHtml(assessmentUrl)}</a>
+      </p>
+    </div>
+  `
+  return sendViaResend(
+    to,
+    `Assessment Invitation: ${assessmentTitle}${jobTitle ? ` — ${jobTitle}` : ''}`,
+    html
+  )
 }
 
 export async function notifyUser(params: {

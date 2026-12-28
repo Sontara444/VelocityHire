@@ -4,18 +4,194 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
+const crypto_1 = __importDefault(require("crypto"));
 const mongoose_1 = __importDefault(require("mongoose"));
 const zod_1 = require("zod");
 const uuid_1 = require("uuid");
 const Assessment_1 = require("../models/Assessment");
 const Application_1 = require("../models/Application");
+const Organization_1 = require("../models/Organization");
 const auth_1 = require("../middleware/auth");
 const errorHandler_1 = require("../middleware/errorHandler");
 const aiService_1 = require("../services/aiService");
 const organization_1 = require("../utils/organization");
 const emailService_1 = require("../services/emailService");
 const jobCounters_1 = require("../utils/jobCounters");
+const assessmentHelpers_1 = require("../utils/assessmentHelpers");
 const router = (0, express_1.Router)();
+function hashInviteToken(raw) {
+    return crypto_1.default.createHash('sha256').update(raw).digest('hex');
+}
+function sanitizeQuestionsForCandidate(assessment) {
+    const plainQuestions = assessment.questions.map((q) => q.toObject?.() ?? {
+        ...q,
+    });
+    return plainQuestions
+        .sort(() => Math.random() - 0.5)
+        .map((q) => {
+        const { correct: _c, explanation: _e, ...rest } = q;
+        void _c;
+        void _e;
+        return rest;
+    });
+}
+async function evaluateAndSaveAssessmentSubmission(params) {
+    const { assessment, answers, appDoc } = params;
+    if (appDoc && appDoc.scores?.assessment !== undefined && appDoc.scores?.assessment !== null) {
+        throw new errorHandler_1.CustomError('Assessment has already been submitted for this application', 409);
+    }
+    let earnedPoints = 0;
+    const breakdown = assessment.questions.map((question) => {
+        const submitted = answers.find((a) => a.questionId === question.id);
+        let isCorrect = false;
+        let pts = 0;
+        if ((question.options ?? []).length > 0) {
+            isCorrect =
+                submitted !== undefined && String(submitted.answer) === String(question.correct);
+            pts = isCorrect ? question.points : 0;
+        }
+        else {
+            const graded = (0, aiService_1.gradeOpenAssessmentAnswer)(question, submitted?.answer, assessment.type === 'coding');
+            isCorrect = graded.isCorrect;
+            pts = graded.earnedPoints;
+        }
+        earnedPoints += pts;
+        return {
+            questionId: question.id,
+            question: question.text,
+            submitted: submitted?.answer,
+            correct: question.correct,
+            isCorrect,
+            points: pts,
+            explanation: question.explanation,
+        };
+    });
+    const totalPoints = assessment.totalPoints || 1;
+    const scorePercent = Math.round((earnedPoints / totalPoints) * 100);
+    const passed = scorePercent >= assessment.passingScore;
+    if (appDoc) {
+        const parts = [appDoc.scores?.resume, scorePercent, appDoc.scores?.interview].filter((n) => typeof n === 'number' && n > 0);
+        const overall = parts.length > 0
+            ? Math.round(parts.reduce((s, n) => s + n, 0) / parts.length)
+            : scorePercent;
+        appDoc.scores = {
+            ...appDoc.scores,
+            assessment: scorePercent,
+            overall,
+        };
+        appDoc.assessmentStatus = 'completed';
+        appDoc.assessmentCompletedAt = new Date();
+        await appDoc.save();
+    }
+    return {
+        score: scorePercent,
+        earnedPoints,
+        totalPoints,
+        passed,
+        passingScore: assessment.passingScore,
+        breakdown,
+    };
+}
+const inviteSubmitSchema = zod_1.z.object({
+    answers: zod_1.z.array(zod_1.z.object({
+        questionId: zod_1.z.string(),
+        answer: zod_1.z.union([zod_1.z.number(), zod_1.z.string()]),
+    })),
+    timeTaken: zod_1.z.number().optional(),
+});
+async function loadInviteContext(rawToken) {
+    if (!/^[a-f0-9]{64}$/i.test(rawToken)) {
+        throw new errorHandler_1.CustomError('Invalid or expired assessment invitation link', 404);
+    }
+    const appDoc = await Application_1.Application.findOne({
+        'assessmentInvite.tokenHash': hashInviteToken(rawToken),
+    })
+        .select('+assessmentInvite.tokenHash')
+        .populate('candidateId', 'name email')
+        .populate('jobId', 'title department');
+    if (!appDoc || !appDoc.assessmentId) {
+        throw new errorHandler_1.CustomError('Invalid or expired assessment invitation link', 404);
+    }
+    const assessment = await Assessment_1.Assessment.findOne({
+        _id: appDoc.assessmentId,
+        isActive: true,
+    });
+    if (!assessment) {
+        throw new errorHandler_1.CustomError('Assessment is no longer available', 404);
+    }
+    if ((appDoc.scores?.assessment !== undefined && appDoc.scores?.assessment !== null) ||
+        appDoc.assessmentStatus === 'completed') {
+        throw new errorHandler_1.CustomError('Assessment has already been submitted for this application', 409);
+    }
+    const now = new Date();
+    if ((appDoc.assessmentInvite?.expiresAt && new Date(appDoc.assessmentInvite.expiresAt) < now) ||
+        (assessment.dueDate && new Date(assessment.dueDate) < now)) {
+        throw new errorHandler_1.CustomError('This assessment invitation has expired', 410);
+    }
+    return { appDoc, assessment };
+}
+// GET /api/assessments/invite/:token — public token-verified email assessment entry
+router.get('/invite/:token', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
+    const { appDoc, assessment } = await loadInviteContext(req.params.token);
+    const now = new Date();
+    const wasFreshStart = !appDoc.assessmentStartedAt;
+    let dirty = false;
+    if (appDoc.assessmentStatus !== 'in_progress') {
+        appDoc.assessmentStatus = 'in_progress';
+        dirty = true;
+    }
+    if (!appDoc.assessmentStartedAt) {
+        appDoc.assessmentStartedAt = now;
+        dirty = true;
+    }
+    if (appDoc.assessmentInvite && !appDoc.assessmentInvite.openedAt) {
+        appDoc.assessmentInvite.openedAt = now;
+        dirty = true;
+    }
+    if (dirty) {
+        await appDoc.save();
+    }
+    const totalSeconds = assessment.timeLimit * 60;
+    const elapsedSeconds = appDoc.assessmentStartedAt
+        ? Math.max(0, Math.floor((Date.now() - appDoc.assessmentStartedAt.getTime()) / 1000))
+        : 0;
+    const remainingSeconds = wasFreshStart ? totalSeconds : Math.max(60, totalSeconds - elapsedSeconds);
+    const cand = appDoc.candidateId;
+    const job = appDoc.jobId;
+    res.json({
+        success: true,
+        data: {
+            id: assessment._id,
+            title: assessment.title,
+            type: assessment.type,
+            timeLimit: assessment.timeLimit,
+            remainingSeconds,
+            totalPoints: assessment.totalPoints,
+            passingScore: assessment.passingScore,
+            dueDate: assessment.dueDate,
+            candidateName: cand?.name,
+            jobTitle: job?.title,
+            questions: sanitizeQuestionsForCandidate(assessment),
+        },
+    });
+}));
+// POST /api/assessments/invite/:token/submit — evaluate and submit via email token
+router.post('/invite/:token/submit', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
+    const parsed = inviteSubmitSchema.safeParse(req.body);
+    if (!parsed.success) {
+        throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
+    }
+    const { appDoc, assessment } = await loadInviteContext(req.params.token);
+    const result = await evaluateAndSaveAssessmentSubmission({
+        assessment,
+        answers: parsed.data.answers,
+        appDoc,
+    });
+    res.json({
+        success: true,
+        data: result,
+    });
+}));
 router.use(auth_1.authMiddleware);
 const questionSchema = zod_1.z.object({
     text: zod_1.z.string().min(1),
@@ -278,8 +454,11 @@ router.delete('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHa
 // POST /api/assessments/:id/assign
 router.post('/:id/assign', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     const { applicationId } = req.body;
-    if (!applicationId) {
-        throw new errorHandler_1.CustomError('applicationId is required', 400);
+    if (!applicationId || !mongoose_1.default.Types.ObjectId.isValid(String(applicationId))) {
+        throw new errorHandler_1.CustomError('Valid applicationId is required', 400);
+    }
+    if (!mongoose_1.default.Types.ObjectId.isValid(req.params.id)) {
+        throw new errorHandler_1.CustomError('Assessment not found', 404);
     }
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
@@ -291,21 +470,81 @@ router.post('/:id/assign', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
     if (!assessment) {
         throw new errorHandler_1.CustomError('Assessment not found', 404);
     }
+    if (!assessment.isActive) {
+        throw new errorHandler_1.CustomError('Cannot assign an inactive assessment', 400);
+    }
+    const existingApp = await Application_1.Application.findOne({ _id: applicationId, organizationId });
+    if (!existingApp) {
+        throw new errorHandler_1.CustomError('Application not found', 404);
+    }
+    if (existingApp.scores?.assessment !== undefined &&
+        existingApp.scores?.assessment !== null &&
+        String(existingApp.assessmentId) === String(assessment._id)) {
+        throw new errorHandler_1.CustomError('Candidate has already completed this assessment', 409);
+    }
+    const now = new Date();
+    const rawInviteToken = crypto_1.default.randomBytes(32).toString('hex');
+    const tokenHash = hashInviteToken(rawInviteToken);
+    const inviteExpiresAt = assessment.dueDate
+        ? new Date(assessment.dueDate)
+        : new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
     const application = await Application_1.Application.findOneAndUpdate({ _id: applicationId, organizationId }, {
-        $set: { stage: 'assessment', assessmentId: assessment._id },
+        $set: {
+            stage: 'assessment',
+            assessmentId: assessment._id,
+            assessmentStatus: 'not_started',
+            assessmentAssignedAt: now,
+            assessmentInvite: {
+                tokenHash,
+                sentAt: now,
+                expiresAt: inviteExpiresAt,
+                emailSent: false,
+            },
+        },
+        $unset: {
+            assessmentStartedAt: 1,
+            assessmentCompletedAt: 1,
+        },
         $push: {
             stageHistory: {
                 stage: 'assessment',
-                changedAt: new Date(),
+                changedAt: now,
                 changedBy: req.user.userId,
             },
         },
-    }, { new: true }).populate('candidateId', 'name email');
+    }, { new: true })
+        .populate('candidateId', 'name email')
+        .populate('jobId', 'title');
     if (!application) {
         throw new errorHandler_1.CustomError('Application not found', 404);
     }
     await (0, jobCounters_1.syncJobCounters)(application.jobId);
     const cand = application.candidateId;
+    const job = application.jobId;
+    const org = await Organization_1.Organization.findById(organizationId).select('name').lean();
+    const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
+    const assessmentUrl = `${clientUrl}/assessments/start/${rawInviteToken}`;
+    let emailSent = false;
+    if (cand?.email) {
+        emailSent = await (0, emailService_1.sendAssessmentInviteEmail)({
+            to: cand.email,
+            candidateName: cand.name || 'Candidate',
+            assessmentTitle: assessment.title,
+            assessmentType: assessment.type,
+            timeLimit: assessment.timeLimit,
+            passingScore: assessment.passingScore,
+            questionCount: assessment.questions.length,
+            jobTitle: job?.title,
+            companyName: org?.name,
+            dueDate: assessment.dueDate,
+            assessmentUrl,
+        });
+        if (emailSent) {
+            await Application_1.Application.findByIdAndUpdate(application._id, {
+                $set: { 'assessmentInvite.emailSent': true },
+            });
+        }
+    }
     if (cand?._id) {
         await (0, emailService_1.notifyUser)({
             userId: cand._id,
@@ -314,12 +553,20 @@ router.post('/:id/assign', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
             message: `You have been invited to complete "${assessment.title}" (${assessment.timeLimit} min).`,
             link: `/candidate/assessments/${assessment._id}?applicationId=${application._id}`,
             emailTo: cand.email,
+            sendEmail: false,
         });
     }
     res.json({
         success: true,
         message: 'Assessment assigned',
-        data: { assessment: assessment._id, application: application._id },
+        data: {
+            assessment: assessment._id,
+            application: application._id,
+            emailSent,
+            ...(process.env.NODE_ENV !== 'production' && !emailSent
+                ? { devAssessmentUrl: assessmentUrl }
+                : {}),
+        },
     });
 }));
 // GET /api/assessments/:id/questions (candidates: randomized)
@@ -349,21 +596,32 @@ router.get('/:id/questions', (0, errorHandler_1.asyncWrapper)(async (req, res) =
                 _id: reqAppId,
                 candidateId: req.user.userId,
                 $or: ownershipOr,
-            }).select('scores');
+            });
             if (!appDoc) {
                 throw new errorHandler_1.CustomError('Assessment not assigned to you', 403);
             }
             if (appDoc.scores?.assessment !== undefined && appDoc.scores?.assessment !== null) {
                 throw new errorHandler_1.CustomError('Assessment has already been submitted for this application', 409);
             }
+            if (appDoc.assessmentStatus !== 'in_progress' || !appDoc.assessmentStartedAt) {
+                appDoc.assessmentStatus = 'in_progress';
+                appDoc.assessmentStartedAt = appDoc.assessmentStartedAt ?? new Date();
+                await appDoc.save();
+            }
         }
         else {
-            const hasApp = await Application_1.Application.exists({
+            const appDoc = await Application_1.Application.findOne({
                 candidateId: req.user.userId,
                 $or: ownershipOr,
             });
-            if (!hasApp) {
+            if (!appDoc) {
                 throw new errorHandler_1.CustomError('Assessment not assigned to you', 403);
+            }
+            if ((appDoc.scores?.assessment === undefined || appDoc.scores?.assessment === null) &&
+                (appDoc.assessmentStatus !== 'in_progress' || !appDoc.assessmentStartedAt)) {
+                appDoc.assessmentStatus = 'in_progress';
+                appDoc.assessmentStartedAt = appDoc.assessmentStartedAt ?? new Date();
+                await appDoc.save();
             }
         }
     }
@@ -373,18 +631,11 @@ router.get('/:id/questions', (0, errorHandler_1.asyncWrapper)(async (req, res) =
             throw new errorHandler_1.CustomError('Assessment not found', 404);
         }
     }
-    // Convert to plain objects so spread works correctly (Mongoose subdocs have non-enumerable fields)
-    let questions = assessment.questions.map(q => q.toObject?.() ?? { ...q });
-    // Randomize order for candidates and strip correct answers
-    if (req.user.role === 'candidate') {
-        questions = questions.sort(() => Math.random() - 0.5);
-        questions = questions.map((q) => {
-            const { correct: _c, explanation: _e, ...rest } = q;
-            void _c;
-            void _e;
-            return rest;
+    const questions = req.user.role === 'candidate'
+        ? sanitizeQuestionsForCandidate(assessment)
+        : assessment.questions.map((q) => q.toObject?.() ?? {
+            ...q,
         });
-    }
     res.json({
         success: true,
         data: {
@@ -443,59 +694,14 @@ router.post('/:id/submit', (0, errorHandler_1.asyncWrapper)(async (req, res) => 
             });
         }
     }
-    if (appDoc && appDoc.scores?.assessment !== undefined && appDoc.scores?.assessment !== null) {
-        throw new errorHandler_1.CustomError('Assessment has already been submitted for this application', 409);
-    }
-    let earnedPoints = 0;
-    const breakdown = assessment.questions.map((question) => {
-        const submitted = answers.find((a) => a.questionId === question.id);
-        let isCorrect = false;
-        let pts = 0;
-        if ((question.options ?? []).length > 0) {
-            isCorrect =
-                submitted !== undefined &&
-                    String(submitted.answer) === String(question.correct);
-            pts = isCorrect ? question.points : 0;
-        }
-        else {
-            const graded = (0, aiService_1.gradeOpenAssessmentAnswer)(question, submitted?.answer, assessment.type === 'coding');
-            isCorrect = graded.isCorrect;
-            pts = graded.earnedPoints;
-        }
-        earnedPoints += pts;
-        return {
-            questionId: question.id,
-            question: question.text,
-            submitted: submitted?.answer,
-            correct: question.correct,
-            isCorrect,
-            points: pts,
-            explanation: question.explanation,
-        };
+    const result = await evaluateAndSaveAssessmentSubmission({
+        assessment,
+        answers,
+        appDoc,
     });
-    const totalPoints = assessment.totalPoints || 1;
-    const scorePercent = Math.round((earnedPoints / totalPoints) * 100);
-    const passed = scorePercent >= assessment.passingScore;
-    if (appDoc) {
-        const parts = [appDoc.scores?.resume, scorePercent, appDoc.scores?.interview].filter((n) => typeof n === 'number' && n > 0);
-        const overall = parts.length > 0 ? Math.round(parts.reduce((s, n) => s + n, 0) / parts.length) : scorePercent;
-        appDoc.scores = {
-            ...appDoc.scores,
-            assessment: scorePercent,
-            overall,
-        };
-        await appDoc.save();
-    }
     res.json({
         success: true,
-        data: {
-            score: scorePercent,
-            earnedPoints,
-            totalPoints,
-            passed,
-            passingScore: assessment.passingScore,
-            breakdown,
-        },
+        data: result,
     });
 }));
 // GET /api/assessments/:id/results
@@ -510,24 +716,57 @@ router.get('/:id/results', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
     if (!assessment) {
         throw new errorHandler_1.CustomError('Assessment not found', 404);
     }
-    // Find applications assigned to this assessment or matching its linked job
+    // Find all assigned/linked applications so recruiters see Not Started, In Progress, and Completed
     const matchOr = [{ assessmentId: assessment._id }];
     if (assessment.jobId)
         matchOr.push({ jobId: assessment.jobId });
     const applications = await Application_1.Application.find({
         organizationId,
-        'scores.assessment': { $exists: true },
         $or: matchOr,
     })
         .populate('candidateId', 'name email')
-        .select('candidateId scores stage createdAt');
-    const results = applications.map((app) => ({
-        candidate: app.candidateId,
-        score: app.scores.assessment,
-        stage: app.stage,
-        appliedAt: app.createdAt,
-        passed: (app.scores.assessment ?? 0) >= assessment.passingScore,
+        .populate('jobId', 'title')
+        .select('candidateId jobId assessmentId stage scores assessmentStatus assessmentAssignedAt assessmentStartedAt assessmentCompletedAt assessmentInvite.emailSent createdAt updatedAt')
+        .sort({ updatedAt: -1 });
+    const assignments = applications
+        .filter((app) => {
+        if (app.assessmentId && String(app.assessmentId) !== String(assessment._id)) {
+            return false;
+        }
+        return (0, assessmentHelpers_1.deriveAssessmentStatus)(app) !== null;
+    })
+        .map((app) => {
+        const status = (0, assessmentHelpers_1.deriveAssessmentStatus)(app) ?? 'not_started';
+        const score = app.scores?.assessment;
+        const isCompleted = status === 'completed';
+        return {
+            applicationId: app._id,
+            candidate: app.candidateId,
+            job: app.jobId,
+            stage: app.stage,
+            status,
+            score: score ?? null,
+            passed: isCompleted && score != null ? score >= assessment.passingScore : null,
+            assignedAt: app.assessmentAssignedAt ?? app.createdAt,
+            startedAt: app.assessmentStartedAt ?? null,
+            completedAt: isCompleted ? (app.assessmentCompletedAt ?? app.updatedAt) : null,
+            emailSent: Boolean(app.assessmentInvite?.emailSent),
+            appliedAt: app.createdAt,
+        };
+    });
+    const completedRows = assignments.filter((a) => a.status === 'completed' && a.score !== null);
+    const results = completedRows.map((a) => ({
+        applicationId: a.applicationId,
+        candidate: a.candidate,
+        score: a.score,
+        stage: a.stage,
+        status: a.status,
+        appliedAt: a.appliedAt,
+        completedAt: a.completedAt,
+        passed: Boolean(a.passed),
     }));
+    const notStarted = assignments.filter((a) => a.status === 'not_started').length;
+    const inProgress = assignments.filter((a) => a.status === 'in_progress').length;
     res.json({
         success: true,
         data: {
@@ -538,6 +777,7 @@ router.get('/:id/results', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
                 totalPoints: assessment.totalPoints,
             },
             results,
+            assignments,
             summary: {
                 total: results.length,
                 passed: results.filter((r) => r.passed).length,
@@ -545,6 +785,10 @@ router.get('/:id/results', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
                 averageScore: results.length > 0
                     ? Math.round(results.reduce((s, r) => s + (r.score ?? 0), 0) / results.length)
                     : 0,
+                assignedTotal: assignments.length,
+                notStarted,
+                inProgress,
+                completed: completedRows.length,
             },
         },
     });

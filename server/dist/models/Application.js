@@ -68,6 +68,26 @@ const applicationSchema = new mongoose_1.Schema({
         ],
         default: 'applied',
     },
+    assessmentStatus: {
+        type: String,
+        enum: ['not_started', 'in_progress', 'completed'],
+    },
+    assessmentAssignedAt: {
+        type: Date,
+    },
+    assessmentStartedAt: {
+        type: Date,
+    },
+    assessmentCompletedAt: {
+        type: Date,
+    },
+    assessmentInvite: {
+        tokenHash: { type: String, select: false },
+        sentAt: { type: Date },
+        expiresAt: { type: Date },
+        openedAt: { type: Date },
+        emailSent: { type: Boolean },
+    },
     scores: {
         resume: { type: Number },
         assessment: { type: Number },
@@ -124,5 +144,6 @@ const applicationSchema = new mongoose_1.Schema({
 });
 applicationSchema.index({ jobId: 1, stage: 1 });
 applicationSchema.index({ candidateId: 1, jobId: 1 }, { unique: true });
+applicationSchema.index({ 'assessmentInvite.tokenHash': 1 }, { sparse: true });
 exports.Application = mongoose_1.default.model('Application', applicationSchema);
 //# sourceMappingURL=Application.js.map

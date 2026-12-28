@@ -15,6 +15,7 @@ const aiService_1 = require("../services/aiService");
 const organization_1 = require("../utils/organization");
 const emailService_1 = require("../services/emailService");
 const jobCounters_1 = require("../utils/jobCounters");
+const assessmentHelpers_1 = require("../utils/assessmentHelpers");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware);
 router.use((0, auth_1.requireRole)('recruiter', 'admin'));
@@ -329,9 +330,13 @@ router.get('/', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
             .limit(limitNum),
         Application_1.Application.countDocuments(filter),
     ]);
+    const enriched = applications.map((app) => ({
+        ...app.toObject(),
+        assessmentStatus: (0, assessmentHelpers_1.deriveAssessmentStatus)(app),
+    }));
     res.json({
         success: true,
-        data: applications,
+        data: enriched,
         pagination: {
             page: pageNum,
             limit: limitNum,
@@ -438,6 +443,7 @@ router.get('/:id/report', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     })
         .populate('candidateId', 'name email avatar createdAt')
         .populate('jobId', 'title department location type skills')
+        .populate('assessmentId', 'title type passingScore timeLimit')
         .populate('notes.recruiterId', 'name avatar')
         .populate('stageHistory.changedBy', 'name');
     if (!application) {
@@ -446,8 +452,14 @@ router.get('/:id/report', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     const interview = await Interview_1.Interview.findOne({
         applicationId: application._id,
     }).sort({ createdAt: -1 });
+    const assessmentStatus = (0, assessmentHelpers_1.deriveAssessmentStatus)(application);
+    const appObj = application.toObject();
     const report = {
-        application,
+        application: {
+            ...appObj,
+            assessmentStatus,
+        },
+        assessmentStatus,
         scores: application.scores,
         aiAnalysis: application.aiAnalysis,
         stageHistory: application.stageHistory,

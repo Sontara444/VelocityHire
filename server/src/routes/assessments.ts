@@ -1,9 +1,11 @@
 import { Router, Request, Response } from 'express'
+import crypto from 'crypto'
 import mongoose from 'mongoose'
 import { z } from 'zod'
 import { v4 as uuidv4 } from 'uuid'
-import { Assessment } from '../models/Assessment'
-import { Application } from '../models/Application'
+import { Assessment, AssessmentDocument } from '../models/Assessment'
+import { Application, ApplicationDocument } from '../models/Application'
+import { Organization } from '../models/Organization'
 import { authMiddleware, requireRole } from '../middleware/auth'
 import { asyncWrapper, CustomError } from '../middleware/errorHandler'
 import {
@@ -11,10 +13,236 @@ import {
   gradeOpenAssessmentAnswer,
 } from '../services/aiService'
 import { resolveOrgId } from '../utils/organization'
-import { notifyUser } from '../services/emailService'
+import { notifyUser, sendAssessmentInviteEmail } from '../services/emailService'
 import { syncJobCounters } from '../utils/jobCounters'
+import { deriveAssessmentStatus } from '../utils/assessmentHelpers'
 
 const router = Router()
+
+function hashInviteToken(raw: string): string {
+  return crypto.createHash('sha256').update(raw).digest('hex')
+}
+
+function sanitizeQuestionsForCandidate(assessment: AssessmentDocument) {
+  const plainQuestions = assessment.questions.map(
+    (q) =>
+      (q as unknown as { toObject?: () => Record<string, unknown> }).toObject?.() ?? {
+        ...(q as unknown as Record<string, unknown>),
+      }
+  )
+  return plainQuestions
+    .sort(() => Math.random() - 0.5)
+    .map((q) => {
+      const { correct: _c, explanation: _e, ...rest } = q as Record<string, unknown>
+      void _c
+      void _e
+      return rest
+    })
+}
+
+async function evaluateAndSaveAssessmentSubmission(params: {
+  assessment: AssessmentDocument
+  answers: Array<{ questionId: string; answer: number | string }>
+  appDoc: ApplicationDocument | null
+}) {
+  const { assessment, answers, appDoc } = params
+
+  if (appDoc && appDoc.scores?.assessment !== undefined && appDoc.scores?.assessment !== null) {
+    throw new CustomError('Assessment has already been submitted for this application', 409)
+  }
+
+  let earnedPoints = 0
+  const breakdown = assessment.questions.map((question) => {
+    const submitted = answers.find((a) => a.questionId === question.id)
+    let isCorrect = false
+    let pts = 0
+
+    if ((question.options ?? []).length > 0) {
+      isCorrect =
+        submitted !== undefined && String(submitted.answer) === String(question.correct)
+      pts = isCorrect ? question.points : 0
+    } else {
+      const graded = gradeOpenAssessmentAnswer(
+        question,
+        submitted?.answer,
+        assessment.type === 'coding'
+      )
+      isCorrect = graded.isCorrect
+      pts = graded.earnedPoints
+    }
+
+    earnedPoints += pts
+    return {
+      questionId: question.id,
+      question: question.text,
+      submitted: submitted?.answer,
+      correct: question.correct,
+      isCorrect,
+      points: pts,
+      explanation: question.explanation,
+    }
+  })
+
+  const totalPoints = assessment.totalPoints || 1
+  const scorePercent = Math.round((earnedPoints / totalPoints) * 100)
+  const passed = scorePercent >= assessment.passingScore
+
+  if (appDoc) {
+    const parts = [appDoc.scores?.resume, scorePercent, appDoc.scores?.interview].filter(
+      (n): n is number => typeof n === 'number' && n > 0
+    )
+    const overall =
+      parts.length > 0
+        ? Math.round(parts.reduce((s, n) => s + n, 0) / parts.length)
+        : scorePercent
+    appDoc.scores = {
+      ...appDoc.scores,
+      assessment: scorePercent,
+      overall,
+    }
+    appDoc.assessmentStatus = 'completed'
+    appDoc.assessmentCompletedAt = new Date()
+    await appDoc.save()
+  }
+
+  return {
+    score: scorePercent,
+    earnedPoints,
+    totalPoints,
+    passed,
+    passingScore: assessment.passingScore,
+    breakdown,
+  }
+}
+
+const inviteSubmitSchema = z.object({
+  answers: z.array(
+    z.object({
+      questionId: z.string(),
+      answer: z.union([z.number(), z.string()]),
+    })
+  ),
+  timeTaken: z.number().optional(),
+})
+
+async function loadInviteContext(rawToken: string) {
+  if (!/^[a-f0-9]{64}$/i.test(rawToken)) {
+    throw new CustomError('Invalid or expired assessment invitation link', 404)
+  }
+
+  const appDoc = await Application.findOne({
+    'assessmentInvite.tokenHash': hashInviteToken(rawToken),
+  })
+    .select('+assessmentInvite.tokenHash')
+    .populate('candidateId', 'name email')
+    .populate('jobId', 'title department')
+
+  if (!appDoc || !appDoc.assessmentId) {
+    throw new CustomError('Invalid or expired assessment invitation link', 404)
+  }
+
+  const assessment = await Assessment.findOne({
+    _id: appDoc.assessmentId,
+    isActive: true,
+  })
+
+  if (!assessment) {
+    throw new CustomError('Assessment is no longer available', 404)
+  }
+
+  if (
+    (appDoc.scores?.assessment !== undefined && appDoc.scores?.assessment !== null) ||
+    appDoc.assessmentStatus === 'completed'
+  ) {
+    throw new CustomError('Assessment has already been submitted for this application', 409)
+  }
+
+  const now = new Date()
+  if (
+    (appDoc.assessmentInvite?.expiresAt && new Date(appDoc.assessmentInvite.expiresAt) < now) ||
+    (assessment.dueDate && new Date(assessment.dueDate) < now)
+  ) {
+    throw new CustomError('This assessment invitation has expired', 410)
+  }
+
+  return { appDoc, assessment }
+}
+
+// GET /api/assessments/invite/:token — public token-verified email assessment entry
+router.get(
+  '/invite/:token',
+  asyncWrapper(async (req: Request, res: Response) => {
+    const { appDoc, assessment } = await loadInviteContext(req.params.token)
+
+    const now = new Date()
+    const wasFreshStart = !appDoc.assessmentStartedAt
+    let dirty = false
+    if (appDoc.assessmentStatus !== 'in_progress') {
+      appDoc.assessmentStatus = 'in_progress'
+      dirty = true
+    }
+    if (!appDoc.assessmentStartedAt) {
+      appDoc.assessmentStartedAt = now
+      dirty = true
+    }
+    if (appDoc.assessmentInvite && !appDoc.assessmentInvite.openedAt) {
+      appDoc.assessmentInvite.openedAt = now
+      dirty = true
+    }
+    if (dirty) {
+      await appDoc.save()
+    }
+
+    const totalSeconds = assessment.timeLimit * 60
+    const elapsedSeconds = appDoc.assessmentStartedAt
+      ? Math.max(0, Math.floor((Date.now() - appDoc.assessmentStartedAt.getTime()) / 1000))
+      : 0
+    const remainingSeconds = wasFreshStart ? totalSeconds : Math.max(60, totalSeconds - elapsedSeconds)
+
+    const cand = appDoc.candidateId as unknown as { name?: string } | null
+    const job = appDoc.jobId as unknown as { title?: string; department?: string } | null
+
+    res.json({
+      success: true,
+      data: {
+        id: assessment._id,
+        title: assessment.title,
+        type: assessment.type,
+        timeLimit: assessment.timeLimit,
+        remainingSeconds,
+        totalPoints: assessment.totalPoints,
+        passingScore: assessment.passingScore,
+        dueDate: assessment.dueDate,
+        candidateName: cand?.name,
+        jobTitle: job?.title,
+        questions: sanitizeQuestionsForCandidate(assessment),
+      },
+    })
+  })
+)
+
+// POST /api/assessments/invite/:token/submit — evaluate and submit via email token
+router.post(
+  '/invite/:token/submit',
+  asyncWrapper(async (req: Request, res: Response) => {
+    const parsed = inviteSubmitSchema.safeParse(req.body)
+    if (!parsed.success) {
+      throw new CustomError(parsed.error.errors[0].message, 400)
+    }
+
+    const { appDoc, assessment } = await loadInviteContext(req.params.token)
+    const result = await evaluateAndSaveAssessmentSubmission({
+      assessment,
+      answers: parsed.data.answers,
+      appDoc,
+    })
+
+    res.json({
+      success: true,
+      data: result,
+    })
+  })
+)
 
 router.use(authMiddleware)
 
@@ -354,8 +582,11 @@ router.post(
   asyncWrapper(async (req: Request, res: Response) => {
     const { applicationId } = req.body
 
-    if (!applicationId) {
-      throw new CustomError('applicationId is required', 400)
+    if (!applicationId || !mongoose.Types.ObjectId.isValid(String(applicationId))) {
+      throw new CustomError('Valid applicationId is required', 400)
+    }
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      throw new CustomError('Assessment not found', 404)
     }
 
     const organizationId = await resolveOrgId(req.user!)
@@ -369,21 +600,60 @@ router.post(
     if (!assessment) {
       throw new CustomError('Assessment not found', 404)
     }
+    if (!assessment.isActive) {
+      throw new CustomError('Cannot assign an inactive assessment', 400)
+    }
+
+    const existingApp = await Application.findOne({ _id: applicationId, organizationId })
+    if (!existingApp) {
+      throw new CustomError('Application not found', 404)
+    }
+    if (
+      existingApp.scores?.assessment !== undefined &&
+      existingApp.scores?.assessment !== null &&
+      String(existingApp.assessmentId) === String(assessment._id)
+    ) {
+      throw new CustomError('Candidate has already completed this assessment', 409)
+    }
+
+    const now = new Date()
+    const rawInviteToken = crypto.randomBytes(32).toString('hex')
+    const tokenHash = hashInviteToken(rawInviteToken)
+    const inviteExpiresAt = assessment.dueDate
+      ? new Date(assessment.dueDate)
+      : new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000)
 
     const application = await Application.findOneAndUpdate(
       { _id: applicationId, organizationId },
       {
-        $set: { stage: 'assessment', assessmentId: assessment._id },
+        $set: {
+          stage: 'assessment',
+          assessmentId: assessment._id,
+          assessmentStatus: 'not_started',
+          assessmentAssignedAt: now,
+          assessmentInvite: {
+            tokenHash,
+            sentAt: now,
+            expiresAt: inviteExpiresAt,
+            emailSent: false,
+          },
+        },
+        $unset: {
+          assessmentStartedAt: 1,
+          assessmentCompletedAt: 1,
+        },
         $push: {
           stageHistory: {
             stage: 'assessment',
-            changedAt: new Date(),
+            changedAt: now,
             changedBy: req.user!.userId,
           },
         },
       },
       { new: true }
-    ).populate('candidateId', 'name email')
+    )
+      .populate('candidateId', 'name email')
+      .populate('jobId', 'title')
 
     if (!application) {
       throw new CustomError('Application not found', 404)
@@ -391,7 +661,39 @@ router.post(
 
     await syncJobCounters(application.jobId)
 
-    const cand = application.candidateId as unknown as { _id: string; email?: string } | null
+    const cand = application.candidateId as unknown as {
+      _id: string
+      name?: string
+      email?: string
+    } | null
+    const job = application.jobId as unknown as { _id?: string; title?: string } | null
+    const org = await Organization.findById(organizationId).select('name').lean()
+    const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000'
+    const assessmentUrl = `${clientUrl}/assessments/start/${rawInviteToken}`
+
+    let emailSent = false
+    if (cand?.email) {
+      emailSent = await sendAssessmentInviteEmail({
+        to: cand.email,
+        candidateName: cand.name || 'Candidate',
+        assessmentTitle: assessment.title,
+        assessmentType: assessment.type,
+        timeLimit: assessment.timeLimit,
+        passingScore: assessment.passingScore,
+        questionCount: assessment.questions.length,
+        jobTitle: job?.title,
+        companyName: org?.name,
+        dueDate: assessment.dueDate,
+        assessmentUrl,
+      })
+
+      if (emailSent) {
+        await Application.findByIdAndUpdate(application._id, {
+          $set: { 'assessmentInvite.emailSent': true },
+        })
+      }
+    }
+
     if (cand?._id) {
       await notifyUser({
         userId: cand._id,
@@ -400,13 +702,21 @@ router.post(
         message: `You have been invited to complete "${assessment.title}" (${assessment.timeLimit} min).`,
         link: `/candidate/assessments/${assessment._id}?applicationId=${application._id}`,
         emailTo: cand.email,
+        sendEmail: false,
       })
     }
 
     res.json({
       success: true,
       message: 'Assessment assigned',
-      data: { assessment: assessment._id, application: application._id },
+      data: {
+        assessment: assessment._id,
+        application: application._id,
+        emailSent,
+        ...(process.env.NODE_ENV !== 'production' && !emailSent
+          ? { devAssessmentUrl: assessmentUrl }
+          : {}),
+      },
     })
   })
 )
@@ -443,20 +753,33 @@ router.get(
           _id: reqAppId,
           candidateId: req.user!.userId,
           $or: ownershipOr,
-        }).select('scores')
+        })
         if (!appDoc) {
           throw new CustomError('Assessment not assigned to you', 403)
         }
         if (appDoc.scores?.assessment !== undefined && appDoc.scores?.assessment !== null) {
           throw new CustomError('Assessment has already been submitted for this application', 409)
         }
+        if (appDoc.assessmentStatus !== 'in_progress' || !appDoc.assessmentStartedAt) {
+          appDoc.assessmentStatus = 'in_progress'
+          appDoc.assessmentStartedAt = appDoc.assessmentStartedAt ?? new Date()
+          await appDoc.save()
+        }
       } else {
-        const hasApp = await Application.exists({
+        const appDoc = await Application.findOne({
           candidateId: req.user!.userId,
           $or: ownershipOr,
         })
-        if (!hasApp) {
+        if (!appDoc) {
           throw new CustomError('Assessment not assigned to you', 403)
+        }
+        if (
+          (appDoc.scores?.assessment === undefined || appDoc.scores?.assessment === null) &&
+          (appDoc.assessmentStatus !== 'in_progress' || !appDoc.assessmentStartedAt)
+        ) {
+          appDoc.assessmentStatus = 'in_progress'
+          appDoc.assessmentStartedAt = appDoc.assessmentStartedAt ?? new Date()
+          await appDoc.save()
         }
       }
     } else {
@@ -466,18 +789,15 @@ router.get(
       }
     }
 
-    // Convert to plain objects so spread works correctly (Mongoose subdocs have non-enumerable fields)
-    let questions = assessment.questions.map(q => (q as unknown as { toObject?: () => Record<string, unknown> }).toObject?.() ?? { ...q as unknown as Record<string, unknown> })
-
-    // Randomize order for candidates and strip correct answers
-    if (req.user!.role === 'candidate') {
-      questions = questions.sort(() => Math.random() - 0.5)
-      questions = questions.map((q) => {
-        const { correct: _c, explanation: _e, ...rest } = q as Record<string, unknown>
-        void _c; void _e
-        return rest
-      })
-    }
+    const questions =
+      req.user!.role === 'candidate'
+        ? sanitizeQuestionsForCandidate(assessment)
+        : assessment.questions.map(
+            (q) =>
+              (q as unknown as { toObject?: () => Record<string, unknown> }).toObject?.() ?? {
+                ...(q as unknown as Record<string, unknown>),
+              }
+          )
 
     res.json({
       success: true,
@@ -544,70 +864,15 @@ router.post(
       }
     }
 
-    if (appDoc && appDoc.scores?.assessment !== undefined && appDoc.scores?.assessment !== null) {
-      throw new CustomError('Assessment has already been submitted for this application', 409)
-    }
-
-    let earnedPoints = 0
-    const breakdown = assessment.questions.map((question) => {
-      const submitted = answers.find((a) => a.questionId === question.id)
-      let isCorrect = false
-      let pts = 0
-
-      if ((question.options ?? []).length > 0) {
-        isCorrect =
-          submitted !== undefined &&
-          String(submitted.answer) === String(question.correct)
-        pts = isCorrect ? question.points : 0
-      } else {
-        const graded = gradeOpenAssessmentAnswer(
-          question,
-          submitted?.answer,
-          assessment.type === 'coding'
-        )
-        isCorrect = graded.isCorrect
-        pts = graded.earnedPoints
-      }
-
-      earnedPoints += pts
-      return {
-        questionId: question.id,
-        question: question.text,
-        submitted: submitted?.answer,
-        correct: question.correct,
-        isCorrect,
-        points: pts,
-        explanation: question.explanation,
-      }
+    const result = await evaluateAndSaveAssessmentSubmission({
+      assessment,
+      answers,
+      appDoc,
     })
-
-    const totalPoints = assessment.totalPoints || 1
-    const scorePercent = Math.round((earnedPoints / totalPoints) * 100)
-    const passed = scorePercent >= assessment.passingScore
-
-    if (appDoc) {
-      const parts = [appDoc.scores?.resume, scorePercent, appDoc.scores?.interview].filter(
-        (n): n is number => typeof n === 'number' && n > 0
-      )
-      const overall = parts.length > 0 ? Math.round(parts.reduce((s, n) => s + n, 0) / parts.length) : scorePercent
-      appDoc.scores = {
-        ...appDoc.scores,
-        assessment: scorePercent,
-        overall,
-      }
-      await appDoc.save()
-    }
 
     res.json({
       success: true,
-      data: {
-        score: scorePercent,
-        earnedPoints,
-        totalPoints,
-        passed,
-        passingScore: assessment.passingScore,
-        breakdown,
-      },
+      data: result,
     })
   })
 )
@@ -629,25 +894,62 @@ router.get(
       throw new CustomError('Assessment not found', 404)
     }
 
-    // Find applications assigned to this assessment or matching its linked job
+    // Find all assigned/linked applications so recruiters see Not Started, In Progress, and Completed
     const matchOr: Record<string, unknown>[] = [{ assessmentId: assessment._id }]
     if (assessment.jobId) matchOr.push({ jobId: assessment.jobId })
 
     const applications = await Application.find({
       organizationId,
-      'scores.assessment': { $exists: true },
       $or: matchOr,
     })
       .populate('candidateId', 'name email')
-      .select('candidateId scores stage createdAt')
+      .populate('jobId', 'title')
+      .select(
+        'candidateId jobId assessmentId stage scores assessmentStatus assessmentAssignedAt assessmentStartedAt assessmentCompletedAt assessmentInvite.emailSent createdAt updatedAt'
+      )
+      .sort({ updatedAt: -1 })
 
-    const results = applications.map((app) => ({
-      candidate: app.candidateId,
-      score: app.scores.assessment,
-      stage: app.stage,
-      appliedAt: app.createdAt,
-      passed: (app.scores.assessment ?? 0) >= assessment.passingScore,
+    const assignments = applications
+      .filter((app) => {
+        if (app.assessmentId && String(app.assessmentId) !== String(assessment._id)) {
+          return false
+        }
+        return deriveAssessmentStatus(app) !== null
+      })
+      .map((app) => {
+        const status = deriveAssessmentStatus(app) ?? 'not_started'
+        const score = app.scores?.assessment
+        const isCompleted = status === 'completed'
+        return {
+          applicationId: app._id,
+          candidate: app.candidateId,
+          job: app.jobId,
+          stage: app.stage,
+          status,
+          score: score ?? null,
+          passed: isCompleted && score != null ? score >= assessment.passingScore : null,
+          assignedAt: app.assessmentAssignedAt ?? app.createdAt,
+          startedAt: app.assessmentStartedAt ?? null,
+          completedAt: isCompleted ? (app.assessmentCompletedAt ?? app.updatedAt) : null,
+          emailSent: Boolean(app.assessmentInvite?.emailSent),
+          appliedAt: app.createdAt,
+        }
+      })
+
+    const completedRows = assignments.filter((a) => a.status === 'completed' && a.score !== null)
+    const results = completedRows.map((a) => ({
+      applicationId: a.applicationId,
+      candidate: a.candidate,
+      score: a.score as number,
+      stage: a.stage,
+      status: a.status,
+      appliedAt: a.appliedAt,
+      completedAt: a.completedAt,
+      passed: Boolean(a.passed),
     }))
+
+    const notStarted = assignments.filter((a) => a.status === 'not_started').length
+    const inProgress = assignments.filter((a) => a.status === 'in_progress').length
 
     res.json({
       success: true,
@@ -659,6 +961,7 @@ router.get(
           totalPoints: assessment.totalPoints,
         },
         results,
+        assignments,
         summary: {
           total: results.length,
           passed: results.filter((r) => r.passed).length,
@@ -669,6 +972,10 @@ router.get(
                   results.reduce((s, r) => s + (r.score ?? 0), 0) / results.length
                 )
               : 0,
+          assignedTotal: assignments.length,
+          notStarted,
+          inProgress,
+          completed: completedRows.length,
         },
       },
     })
