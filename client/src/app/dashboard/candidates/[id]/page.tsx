@@ -7,7 +7,7 @@ import {
   Calendar, CheckCircle, AlertTriangle, FileText, Video,
   Shield, MessageSquare, Play, Clock,
   GraduationCap, Activity, TrendingUp, Award,
-  XCircle, Star, ChevronDown,
+  XCircle, Star, ChevronDown, X, Send,
 } from 'lucide-react'
 import Link from 'next/link'
 import {
@@ -121,21 +121,132 @@ function ScoreMiniBar({ label, score }: { label: string; score: number }) {
 
 // ─── Stage Actions ─────────────────────────────────────────────────────────────
 
-function StageActions({ appId, currentStage, onStageChange }: {
-  appId: string; currentStage: string; onStageChange: (s: string) => void
+interface ActiveAssessmentOption {
+  _id: string
+  title: string
+  type: string
+  jobId?: { _id: string } | string | null
+  isActive: boolean
+}
+
+function StageActions({
+  appId,
+  candidateId,
+  candidateName,
+  jobId,
+  jobTitle,
+  currentStage,
+  onActionComplete,
+}: {
+  appId: string
+  candidateId: string
+  candidateName: string
+  jobId: string
+  jobTitle: string
+  currentStage: string
+  onActionComplete: (stage: string, notice?: string, devLink?: string) => void
 }) {
   const [loading, setLoading] = useState<string | null>(null)
+  const [actionError, setActionError] = useState('')
+
+  // Send Assessment modal state
+  const [assessOpen, setAssessOpen] = useState(false)
+  const [assessments, setAssessments] = useState<ActiveAssessmentOption[]>([])
+  const [loadingAssessments, setLoadingAssessments] = useState(false)
+  const [selectedAssessId, setSelectedAssessId] = useState('')
+
+  // Schedule Interview modal state
+  const [ivOpen, setIvOpen] = useState(false)
+  const [ivType, setIvType] = useState<'ai' | 'human' | 'panel'>('ai')
+  const [ivDate, setIvDate] = useState('')
+  const [ivTime, setIvTime] = useState('10:00')
 
   const changeStage = async (stage: string) => {
     setLoading(stage)
+    setActionError('')
     try {
       await apiFetch(`/api/candidates/${appId}/stage`, {
         method: 'PATCH',
         body: JSON.stringify({ stage }),
       })
-      onStageChange(stage)
-    } catch {}
-    finally { setLoading(null) }
+      onActionComplete(stage)
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Failed to update stage')
+    } finally {
+      setLoading(null)
+    }
+  }
+
+  const openAssessmentModal = async () => {
+    setActionError('')
+    setAssessOpen(true)
+    setLoadingAssessments(true)
+    try {
+      const res = await apiFetch<{ success: boolean; data: ActiveAssessmentOption[] }>('/api/assessments?limit=50')
+      const active = res.data.filter(a => a.isActive)
+      setAssessments(active)
+      const jobMatch = active.find(a => {
+        const linkedId = typeof a.jobId === 'object' && a.jobId ? a.jobId._id : a.jobId
+        return linkedId === jobId
+      })
+      setSelectedAssessId(jobMatch?._id ?? active[0]?._id ?? '')
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Failed to load assessments')
+    } finally {
+      setLoadingAssessments(false)
+    }
+  }
+
+  const handleAssignSubmit = async () => {
+    if (!selectedAssessId) return
+    setLoading('assessment')
+    setActionError('')
+    try {
+      const res = await apiFetch<{
+        success: boolean
+        data?: { emailSent?: boolean; alreadyInvited?: boolean; devAssessmentUrl?: string }
+      }>(`/api/assessments/${selectedAssessId}/assign`, {
+        method: 'POST',
+        body: JSON.stringify({ applicationId: appId }),
+      })
+      setAssessOpen(false)
+      const msg = res.data?.alreadyInvited
+        ? 'Assessment invitation was already emailed to this candidate.'
+        : res.data?.emailSent
+          ? 'Assessment assigned and invitation email sent.'
+          : 'Assessment assigned.'
+      onActionComplete('assessment', msg, res.data?.devAssessmentUrl)
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Failed to assign assessment')
+    } finally {
+      setLoading(null)
+    }
+  }
+
+  const handleScheduleInterview = async () => {
+    setLoading('interview')
+    setActionError('')
+    try {
+      const scheduledAt = ivDate
+        ? new Date(`${ivDate}T${ivTime || '10:00'}:00`).toISOString()
+        : undefined
+      await apiFetch('/api/interviews', {
+        method: 'POST',
+        body: JSON.stringify({
+          applicationId: appId,
+          candidateId,
+          jobId,
+          type: ivType,
+          ...(scheduledAt ? { scheduledAt } : {}),
+        }),
+      })
+      setIvOpen(false)
+      onActionComplete('interview', 'Interview scheduled and invite email sent.')
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Failed to schedule interview')
+    } finally {
+      setLoading(null)
+    }
   }
 
   const idx = STAGE_ORDER.indexOf(currentStage)
@@ -147,17 +258,34 @@ function StageActions({ appId, currentStage, onStageChange }: {
     hired: 'Mark Hired',
   }
 
+  const handlePrimaryClick = () => {
+    if (nextStage === 'assessment') {
+      void openAssessmentModal()
+      return
+    }
+    if (nextStage === 'interview') {
+      setActionError('')
+      setIvOpen(true)
+      return
+    }
+    if (nextStage) {
+      void changeStage(nextStage)
+    }
+  }
+
   return (
     <div className="space-y-2">
       {nextStage && nextStage !== 'hired' && (
         <button
-          onClick={() => changeStage(nextStage)}
+          onClick={handlePrimaryClick}
           disabled={!!loading}
           className="w-full bg-[#0F766E] text-white hover:bg-[#115E59] rounded-lg py-2 text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
         >
           {loading === nextStage
             ? <div className="w-4 h-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-            : <Calendar className="w-4 h-4" strokeWidth={1.5} />}
+            : nextStage === 'assessment'
+              ? <Send className="w-4 h-4" strokeWidth={1.5} />
+              : <Calendar className="w-4 h-4" strokeWidth={1.5} />}
           {STAGE_LABELS[nextStage] ?? `Move to ${nextStage}`}
         </button>
       )}
@@ -185,6 +313,165 @@ function StageActions({ appId, currentStage, onStageChange }: {
           Reject
         </button>
       )}
+      {actionError && !assessOpen && !ivOpen && (
+        <p className="text-xs text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-2.5 py-1.5">
+          {actionError}
+        </p>
+      )}
+
+      {/* Send Assessment Modal */}
+      <AnimatePresence>
+        {assessOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/25 z-50 flex items-center justify-center p-4"
+            onClick={e => e.target === e.currentTarget && setAssessOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.97 }}
+              className="bg-white rounded-2xl border border-[#E8E4DD] shadow-xl max-w-sm w-full p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-semibold text-[#1C1C1C]">Send Assessment</h3>
+                <button onClick={() => setAssessOpen(false)} className="p-1 hover:bg-[#F5F3EF] rounded cursor-pointer">
+                  <X size={16} />
+                </button>
+              </div>
+              <p className="text-xs text-[#6B6B6B]">
+                Assign an assessment to <strong>{candidateName}</strong> ({jobTitle}). An invitation email with a Start Assessment link will be sent.
+              </p>
+              {loadingAssessments ? (
+                <div className="py-4 text-center text-xs text-[#6B6B6B]">Loading assessments…</div>
+              ) : assessments.length === 0 ? (
+                <div className="bg-[#FAF8F5] border border-[#E8E4DD] rounded-lg p-3 text-xs text-[#6B6B6B] space-y-2">
+                  <p>No active assessments found. Create one first to send an invitation email.</p>
+                  <Link href="/dashboard/assessments" className="inline-block font-medium text-[#0F766E] hover:underline">
+                    Go to Assessments →
+                  </Link>
+                </div>
+              ) : (
+                <select
+                  value={selectedAssessId}
+                  onChange={e => setSelectedAssessId(e.target.value)}
+                  className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  {assessments.map(a => (
+                    <option key={a._id} value={a._id}>
+                      {a.title} ({a.type.toUpperCase()})
+                    </option>
+                  ))}
+                </select>
+              )}
+              {actionError && (
+                <p className="text-xs text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-3 py-2">
+                  {actionError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  onClick={() => setAssessOpen(false)}
+                  className="px-4 py-2 border border-[#E8E4DD] rounded-lg text-xs text-[#6B6B6B] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleAssignSubmit}
+                  disabled={loading === 'assessment' || !selectedAssessId || loadingAssessments}
+                  className="px-4 py-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  {loading === 'assessment' ? 'Sending…' : 'Assign & Send Email'}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Schedule Interview Modal */}
+      <AnimatePresence>
+        {ivOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/25 z-50 flex items-center justify-center p-4"
+            onClick={e => e.target === e.currentTarget && setIvOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.97 }}
+              className="bg-white rounded-2xl border border-[#E8E4DD] shadow-xl max-w-sm w-full p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-semibold text-[#1C1C1C]">Schedule Interview</h3>
+                <button onClick={() => setIvOpen(false)} className="p-1 hover:bg-[#F5F3EF] rounded cursor-pointer">
+                  <X size={16} />
+                </button>
+              </div>
+              <p className="text-xs text-[#6B6B6B]">
+                {candidateName} · {jobTitle}
+              </p>
+              <div>
+                <label className="block text-xs font-medium text-[#1C1C1C] mb-1">Type</label>
+                <select
+                  value={ivType}
+                  onChange={e => setIvType(e.target.value as typeof ivType)}
+                  className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="ai">AI Interview</option>
+                  <option value="human">HR Screen</option>
+                  <option value="panel">Technical Panel</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-medium text-[#1C1C1C] mb-1">Date</label>
+                  <input
+                    type="date"
+                    value={ivDate}
+                    onChange={e => setIvDate(e.target.value)}
+                    className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#1C1C1C] mb-1">Time</label>
+                  <input
+                    type="time"
+                    value={ivTime}
+                    onChange={e => setIvTime(e.target.value)}
+                    className="w-full border border-[#E8E4DD] rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+              {actionError && (
+                <p className="text-xs text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-3 py-2">
+                  {actionError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  onClick={() => setIvOpen(false)}
+                  className="px-4 py-2 border border-[#E8E4DD] rounded-lg text-xs text-[#6B6B6B] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleScheduleInterview}
+                  disabled={loading === 'interview'}
+                  className="px-4 py-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  {loading === 'interview' ? 'Scheduling…' : 'Schedule'}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -684,6 +971,8 @@ export default function CandidateProfilePage({ params }: { params: { id: string 
   const [report, setReport] = useState<ApiReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [stage, setStage] = useState('')
+  const [actionNotice, setActionNotice] = useState('')
+  const [devAssessUrl, setDevAssessUrl] = useState('')
 
   const loadReport = useCallback(() => {
     apiFetch<{ success: boolean; data: ApiReport }>(`/api/candidates/${params.id}/report`)
@@ -802,7 +1091,36 @@ export default function CandidateProfilePage({ params }: { params: { id: string 
 
         <div className="border-t border-[#E8E4DD] my-4" />
 
-        <StageActions appId={params.id} currentStage={stage} onStageChange={setStage} />
+        <StageActions
+          appId={params.id}
+          candidateId={cand._id}
+          candidateName={cand.name}
+          jobId={job._id}
+          jobTitle={job.title}
+          currentStage={stage}
+          onActionComplete={(nextStage, notice, devLink) => {
+            setStage(nextStage)
+            setActionNotice(notice ?? '')
+            setDevAssessUrl(devLink ?? '')
+            loadReport()
+          }}
+        />
+
+        {actionNotice && (
+          <div className="mt-3 bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E] rounded-lg p-2.5 text-xs space-y-1">
+            <div className="flex items-start justify-between gap-2">
+              <span>{actionNotice}</span>
+              <button onClick={() => { setActionNotice(''); setDevAssessUrl('') }} className="cursor-pointer flex-shrink-0">
+                <X size={12} />
+              </button>
+            </div>
+            {devAssessUrl && (
+              <a href={devAssessUrl} target="_blank" rel="noreferrer" className="block underline font-medium">
+                Open Start Assessment Link →
+              </a>
+            )}
+          </div>
+        )}
 
         {application.resumeUrl && (
           <a href={application.resumeUrl} target="_blank" rel="noreferrer"

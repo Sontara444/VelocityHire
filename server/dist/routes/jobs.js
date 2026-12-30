@@ -9,6 +9,7 @@ const errorHandler_1 = require("../middleware/errorHandler");
 const aiService_1 = require("../services/aiService");
 const organization_1 = require("../utils/organization");
 const jobCounters_1 = require("../utils/jobCounters");
+const assessmentHelpers_1 = require("../utils/assessmentHelpers");
 const router = (0, express_1.Router)();
 async function enrichJobsWithCounts(jobs) {
     if (jobs.length === 0)
@@ -237,9 +238,13 @@ router.get('/:id/applications', (0, auth_1.requireRole)('recruiter', 'admin'), (
             .limit(limitNum),
         Application_1.Application.countDocuments(filter),
     ]);
+    const enriched = applications.map((app) => ({
+        ...app.toObject(),
+        assessmentStatus: (0, assessmentHelpers_1.deriveAssessmentStatus)(app),
+    }));
     res.json({
         success: true,
-        data: applications,
+        data: enriched,
         pagination: {
             page: pageNum,
             limit: limitNum,

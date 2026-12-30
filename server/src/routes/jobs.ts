@@ -7,6 +7,7 @@ import { asyncWrapper, CustomError } from '../middleware/errorHandler'
 import { generateJobDescription } from '../services/aiService'
 import { resolveOrgId } from '../utils/organization'
 import { getJobStageCounts } from '../utils/jobCounters'
+import { deriveAssessmentStatus } from '../utils/assessmentHelpers'
 
 const router = Router()
 
@@ -316,9 +317,14 @@ router.get(
       Application.countDocuments(filter),
     ])
 
+    const enriched = applications.map((app) => ({
+      ...app.toObject(),
+      assessmentStatus: deriveAssessmentStatus(app),
+    }))
+
     res.json({
       success: true,
-      data: applications,
+      data: enriched,
       pagination: {
         page: pageNum,
         limit: limitNum,

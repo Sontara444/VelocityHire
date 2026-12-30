@@ -33,8 +33,18 @@ interface JobApplication {
   _id: string
   candidateId: { _id: string; name: string; email: string } | null
   stage: string
+  assessmentStatus?: 'not_started' | 'in_progress' | 'completed' | null
   scores: { resume?: number; assessment?: number; interview?: number; overall?: number }
   createdAt: string
+}
+
+const ASSESSMENT_BADGE: Record<
+  'not_started' | 'in_progress' | 'completed',
+  { label: string; style: string }
+> = {
+  not_started: { label: 'Not Started', style: 'bg-[#FFFBEB] text-[#D97706]' },
+  in_progress: { label: 'In Progress', style: 'bg-[#EFF6FF] text-[#2563EB]' },
+  completed:   { label: 'Completed',   style: 'bg-[#F0FDF4] text-[#16A34A]' },
 }
 
 interface RankedItem {
@@ -453,10 +463,15 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                     <p className="text-sm font-medium text-[#1C1C1C] truncate">{app.candidateId?.name ?? 'Unknown'}</p>
                     <p className="text-xs text-[#9CA3AF] truncate">{app.candidateId?.email ?? ''} · Applied {fmtDate(app.createdAt)}</p>
                   </div>
-                  <div className="flex items-center gap-3 flex-shrink-0">
+                  <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
                     {app.scores?.overall != null && (
                       <span className="text-xs font-mono font-semibold text-[#0F766E] bg-[#F0FDFA] px-2 py-0.5 rounded-md">
                         {Math.round(app.scores.overall)}/100
+                      </span>
+                    )}
+                    {app.assessmentStatus && (
+                      <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${ASSESSMENT_BADGE[app.assessmentStatus].style}`}>
+                        Assessment: {ASSESSMENT_BADGE[app.assessmentStatus].label}
                       </span>
                     )}
                     <span className={`text-xs px-2.5 py-0.5 rounded-full font-medium capitalize ${STAGE_STYLE[app.stage] ?? 'bg-[#F5F3EF] text-[#6B6B6B]'}`}>
