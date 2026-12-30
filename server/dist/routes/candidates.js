@@ -16,6 +16,7 @@ const organization_1 = require("../utils/organization");
 const emailService_1 = require("../services/emailService");
 const jobCounters_1 = require("../utils/jobCounters");
 const assessmentHelpers_1 = require("../utils/assessmentHelpers");
+const orgSettings_1 = require("../utils/orgSettings");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware);
 router.use((0, auth_1.requireRole)('recruiter', 'admin'));
@@ -83,6 +84,7 @@ router.post('/ai-screen', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     if (!organizationId) {
         return res.json({ success: true, data: { screenedCount: 0, results: [] } });
     }
+    await (0, orgSettings_1.requireOrgFeature)(organizationId, 'aiEnabled');
     const filter = {
         organizationId,
     };
@@ -175,6 +177,23 @@ router.post('/ai-screen', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     if (touchedJobIds.size > 0) {
         await Promise.all(Array.from(touchedJobIds).map((id) => (0, jobCounters_1.syncJobCounters)(id)));
     }
+    if (results.length > 0) {
+        const linkTarget = results.length === 1
+            ? `/dashboard/candidates/${results[0].applicationId}`
+            : '/dashboard/candidates';
+        const msg = results.length === 1
+            ? `AI resume score ready for ${results[0].candidateName} (${results[0].score}/100).`
+            : `AI resume screening finished for ${results.length} candidates.`;
+        await (0, emailService_1.notifyUser)({
+            userId: req.user.userId,
+            type: 'application',
+            title: 'AI Screening Scores Ready',
+            message: msg,
+            link: linkTarget,
+            sendEmail: false,
+            isScoreAlert: true,
+        });
+    }
     res.json({
         success: true,
         data: {
@@ -193,6 +212,7 @@ router.post('/rank', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     if (!organizationId) {
         return res.json({ success: true, data: [] });
     }
+    await (0, orgSettings_1.requireOrgFeature)(organizationId, 'aiEnabled');
     const job = await Job_1.Job.findOne({ _id: parsed.data.jobId, organizationId });
     if (!job) {
         throw new errorHandler_1.CustomError('Job not found', 404);

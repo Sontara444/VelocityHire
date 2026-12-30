@@ -9,6 +9,7 @@ const auth_1 = require("../middleware/auth");
 const errorHandler_1 = require("../middleware/errorHandler");
 const emailService_1 = require("../services/emailService");
 const jobCounters_1 = require("../utils/jobCounters");
+const orgSettings_1 = require("../utils/orgSettings");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware);
 const applySchema = zod_1.z.object({
@@ -30,6 +31,7 @@ router.post('/', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     if (!job) {
         throw new errorHandler_1.CustomError('Active job not found', 404);
     }
+    await (0, orgSettings_1.checkOrgMonthlyCandidateLimit)(job.organizationId);
     const existing = await Application_1.Application.findOne({
         candidateId: req.user.userId,
         jobId: job._id,

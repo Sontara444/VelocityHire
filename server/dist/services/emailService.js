@@ -124,6 +124,8 @@ async function notifyUser(params) {
         if (prefs?.inAppNotifications) {
             if (type === 'stage' && prefs.inAppNotifications.stageChange === false)
                 allowInApp = false;
+            if (params.isScoreAlert && prefs.inAppNotifications.scoreAvailable === false)
+                allowInApp = false;
         }
     }
     catch {

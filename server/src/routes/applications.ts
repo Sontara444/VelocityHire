@@ -7,6 +7,7 @@ import { authMiddleware } from '../middleware/auth'
 import { asyncWrapper, CustomError } from '../middleware/errorHandler'
 import { notifyUser } from '../services/emailService'
 import { syncJobCounters } from '../utils/jobCounters'
+import { checkOrgMonthlyCandidateLimit } from '../utils/orgSettings'
 
 const router = Router()
 router.use(authMiddleware)
@@ -35,6 +36,8 @@ router.post(
     if (!job) {
       throw new CustomError('Active job not found', 404)
     }
+
+    await checkOrgMonthlyCandidateLimit(job.organizationId)
 
     const existing = await Application.findOne({
       candidateId: req.user!.userId,

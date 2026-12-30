@@ -24,7 +24,7 @@ router.get('/overview', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
                 rejected: 0,
                 activeJobs: 0,
                 avgTimeToHire: 0,
-                costPerHire: 0,
+                costPerHire: null,
                 conversionRate: 0,
             },
         });
@@ -65,7 +65,7 @@ router.get('/overview', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
             rejected: rejectedCount,
             activeJobs,
             avgTimeToHire,
-            costPerHire: hiredCount > 0 ? Math.round(5000 / hiredCount) : 0,
+            costPerHire: null,
             conversionRate: totalApplicants > 0 ? Math.round((hiredCount / totalApplicants) * 100) : 0,
         },
     });

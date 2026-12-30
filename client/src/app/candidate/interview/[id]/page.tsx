@@ -406,6 +406,43 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null)
   const recSessionRef = useRef(0)
   const voiceBaseRef = useRef('')
+  const camStatsRef = useRef({ total: 0, active: 0 })
+  const lastCamOkRef = useRef<boolean | null>(null)
+  const elapsedRef = useRef(0)
+
+  const sampleCameraPresence = useCallback((): boolean => {
+    const hasLiveTrack = Boolean(
+      stream &&
+        isCameraOn &&
+        stream.getVideoTracks().some(t => t.enabled && t.readyState === 'live')
+    )
+    if (!hasLiveTrack) return false
+
+    const video = activeVideoRef.current
+    if (!video || video.readyState < 2 || video.videoWidth === 0) return hasLiveTrack
+
+    try {
+      const canvas = document.createElement('canvas')
+      canvas.width = 32
+      canvas.height = 24
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return hasLiveTrack
+      ctx.drawImage(video, 0, 0, 32, 24)
+      const data = ctx.getImageData(0, 0, 32, 24).data
+      let lumaSum = 0
+      let maxLuma = 0
+      const pixels = data.length / 4
+      for (let i = 0; i < data.length; i += 4) {
+        const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]
+        lumaSum += luma
+        if (luma > maxLuma) maxLuma = luma
+      }
+      const avgLuma = lumaSum / pixels
+      return avgLuma > 10 || maxLuma > 25
+    } catch {
+      return hasLiveTrack
+    }
+  }, [stream, isCameraOn])
 
   const requestMedia = useCallback(async () => {
     setMediaError('')
@@ -522,6 +559,32 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
   }, [step, elapsed])
 
   useEffect(() => {
+    elapsedRef.current = elapsed
+  }, [elapsed])
+
+  useEffect(() => {
+    if (step !== 1) return
+    const checkFrame = () => {
+      const active = sampleCameraPresence()
+      camStatsRef.current.total += 1
+      if (active) camStatsRef.current.active += 1
+      if (lastCamOkRef.current === true && !active && stream) {
+        setProctorEvents(prev => [
+          ...prev,
+          { time: elapsedRef.current, event: 'Camera disabled or obstructed', severity: 'medium' },
+        ])
+      }
+      lastCamOkRef.current = active
+    }
+    const warmup = window.setTimeout(checkFrame, 1000)
+    const id = window.setInterval(checkFrame, 4000)
+    return () => {
+      window.clearTimeout(warmup)
+      window.clearInterval(id)
+    }
+  }, [step, stream, sampleCameraPresence])
+
+  useEffect(() => {
     if (transcriptRef.current) {
       transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight
     }
@@ -545,6 +608,8 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
     setStarting(true)
     try {
       await apiFetch(`/api/interviews/${params.id}/start`, { method: 'POST' })
+      camStatsRef.current = { total: 0, active: 0 }
+      lastCamOkRef.current = null
       setProctorEvents(prev => [
         ...prev,
         { time: 0, event: `Interview started${identityVerified ? ' with verified identity' : ''}`, severity: 'low' },
@@ -724,7 +789,21 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
       answer: finalMap[q.id] || '',
     }))
 
-    const riskScore = Math.min(100, tabSwitches * 18 + (identityVerified ? 4 : 15))
+    if (camStatsRef.current.total === 0) {
+      const nowActive = sampleCameraPresence()
+      camStatsRef.current.total = 1
+      camStatsRef.current.active = nowActive ? 1 : 0
+    }
+    const hasVideoDevice = Boolean(stream && stream.getVideoTracks().length > 0)
+    const faceDetectionRate = !hasVideoDevice
+      ? 0
+      : Math.round((camStatsRef.current.active / camStatsRef.current.total) * 100)
+    const camDropPenalty =
+      hasVideoDevice && faceDetectionRate < 70
+        ? Math.round((100 - faceDetectionRate) * 0.35)
+        : 0
+
+    const riskScore = Math.min(100, tabSwitches * 18 + (identityVerified ? 4 : 15) + camDropPenalty)
     const riskLevel: 'low' | 'medium' | 'high' =
       riskScore >= 50 ? 'high' : riskScore >= 25 ? 'medium' : 'low'
 
@@ -748,7 +827,7 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
             proctoringReport: {
               riskScore,
               riskLevel,
-              faceDetectionRate: stream && isCameraOn ? 97 : 0,
+              faceDetectionRate,
               tabSwitches,
               events,
               identityVerified,

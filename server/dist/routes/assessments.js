@@ -20,6 +20,7 @@ const organization_1 = require("../utils/organization");
 const emailService_1 = require("../services/emailService");
 const jobCounters_1 = require("../utils/jobCounters");
 const assessmentHelpers_1 = require("../utils/assessmentHelpers");
+const orgSettings_1 = require("../utils/orgSettings");
 const router = (0, express_1.Router)();
 function hashInviteToken(raw) {
     return crypto_1.default.createHash('sha256').update(raw).digest('hex');
@@ -323,6 +324,11 @@ router.post('/generate', (0, auth_1.requireRole)('recruiter', 'admin'), (0, erro
     if (!parsed.success) {
         throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
     }
+    const organizationId = await (0, organization_1.resolveOrgId)(req.user);
+    if (organizationId) {
+        await (0, orgSettings_1.requireOrgFeature)(organizationId, 'assessmentsEnabled');
+        await (0, orgSettings_1.requireOrgFeature)(organizationId, 'aiEnabled');
+    }
     const { jobTitle, skills, count, type } = parsed.data;
     const questions = await (0, aiService_1.generateQuestions)(jobTitle, skills, count, type);
     res.json({ success: true, data: questions });
@@ -337,6 +343,7 @@ router.post('/', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler
     if (!organizationId) {
         throw new errorHandler_1.CustomError('User account not found', 404);
     }
+    await (0, orgSettings_1.requireOrgFeature)(organizationId, 'assessmentsEnabled');
     const questionsWithIds = parsed.data.questions.map((q) => ({
         ...q,
         id: (0, uuid_1.v4)(),
@@ -426,6 +433,7 @@ router.get('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandl
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Assessment not found', 404);
+    await (0, orgSettings_1.requireOrgFeature)(organizationId, 'assessmentsEnabled');
     const assessment = await Assessment_1.Assessment.findOne({
         _id: req.params.id,
         organizationId,
@@ -469,6 +477,7 @@ router.put('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandl
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Assessment not found', 404);
+    await (0, orgSettings_1.requireOrgFeature)(organizationId, 'assessmentsEnabled');
     const updateQuery = { $set: updateData };
     if (Object.keys(unsetData).length > 0)
         updateQuery.$unset = unsetData;
@@ -483,6 +492,7 @@ router.delete('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHa
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Assessment not found', 404);
+    await (0, orgSettings_1.requireOrgFeature)(organizationId, 'assessmentsEnabled');
     const assessment = await Assessment_1.Assessment.findOneAndUpdate({ _id: req.params.id, organizationId }, { $set: { isActive: false } }, { new: true });
     if (!assessment) {
         throw new errorHandler_1.CustomError('Assessment not found', 404);
@@ -501,6 +511,7 @@ router.post('/:id/assign', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Assessment not found', 404);
+    await (0, orgSettings_1.requireOrgFeature)(organizationId, 'assessmentsEnabled');
     const assessment = await Assessment_1.Assessment.findOne({
         _id: req.params.id,
         organizationId,
@@ -779,6 +790,7 @@ router.get('/:id/results', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Assessment not found', 404);
+    await (0, orgSettings_1.requireOrgFeature)(organizationId, 'assessmentsEnabled');
     const assessment = await Assessment_1.Assessment.findOne({
         _id: req.params.id,
         organizationId,

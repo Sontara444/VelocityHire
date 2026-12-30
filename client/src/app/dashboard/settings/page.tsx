@@ -58,8 +58,18 @@ interface ApiOrganization {
     aiEnabled: boolean
     assessmentsEnabled: boolean
     videoInterviewEnabled: boolean
+    maxJobs?: number
+    maxCandidatesPerMonth?: number
   }
   recruiterCount?: number
+  jobCount?: number
+}
+
+interface OrgUsage {
+  openJobs: number
+  maxJobs: number
+  monthlyCandidates: number
+  maxCandidatesPerMonth: number
 }
 
 interface TeamMember {
@@ -181,6 +191,7 @@ export default function SettingsPage() {
 
   // Workspace & Team state
   const [org, setOrg] = useState<ApiOrganization | null>(null)
+  const [orgUsage, setOrgUsage] = useState<OrgUsage | null>(null)
   const [members, setMembers] = useState<TeamMember[]>([])
   const [orgName, setOrgName] = useState('')
   const [orgDomain, setOrgDomain] = useState('')
@@ -200,10 +211,11 @@ export default function SettingsPage() {
   const [removingId, setRemovingId] = useState<string | null>(null)
 
   const loadWorkspace = useCallback(() => {
-    apiFetch<{ success: boolean; data: { organization: ApiOrganization; members: TeamMember[] } }>('/api/organization')
+    apiFetch<{ success: boolean; data: { organization: ApiOrganization; members: TeamMember[]; usage?: OrgUsage } }>('/api/organization')
       .then(res => {
         const o = res.data.organization
         setOrg(o)
+        setOrgUsage(res.data.usage ?? null)
         setMembers(res.data.members)
         setOrgName(o.name)
         setOrgDomain(o.domain)
@@ -680,10 +692,18 @@ export default function SettingsPage() {
                   </div>
 
                   {org && (
-                    <div className="flex items-center gap-3 text-xs text-[#6B6B6B] bg-[#FAF8F5] border border-[#E8E4DD] rounded-lg px-3.5 py-2.5">
+                    <div className="flex items-center flex-wrap gap-x-3 gap-y-1 text-xs text-[#6B6B6B] bg-[#FAF8F5] border border-[#E8E4DD] rounded-lg px-3.5 py-2.5">
                       <span>Plan: <strong className="text-[#1C1C1C] capitalize">{org.plan}</strong></span>
                       <span>·</span>
-                      <span>Active team members: <strong className="text-[#1C1C1C]">{members.length}</strong></span>
+                      <span>Team members: <strong className="text-[#1C1C1C]">{members.length}</strong></span>
+                      {orgUsage && (
+                        <>
+                          <span>·</span>
+                          <span>Open jobs: <strong className="text-[#1C1C1C]">{orgUsage.openJobs} / {orgUsage.maxJobs}</strong></span>
+                          <span>·</span>
+                          <span>Monthly applicants: <strong className="text-[#1C1C1C]">{orgUsage.monthlyCandidates} / {orgUsage.maxCandidatesPerMonth}</strong></span>
+                        </>
+                      )}
                     </div>
                   )}
 
@@ -847,12 +867,9 @@ export default function SettingsPage() {
               <Section title="Email Notifications" description="Choose which events trigger email alerts">
                 <div className="space-y-0 divide-y divide-[#F5F3EF]">
                   {[
-                    { key: 'newApplication',      label: 'New Application',         desc: 'When a candidate applies to one of your jobs' },
-                    { key: 'assessmentComplete',   label: 'Assessment Complete',      desc: 'When a candidate finishes an assessment' },
-                    { key: 'interviewScheduled',   label: 'Interview Scheduled',      desc: 'When an interview is booked' },
-                    { key: 'candidateMessage',     label: 'Candidate Messages',       desc: 'When a candidate sends you a message' },
-                    { key: 'weeklyDigest',         label: 'Weekly Digest',            desc: 'Summary of activity every Monday morning' },
-                    { key: 'productUpdates',       label: 'Product Updates',          desc: 'New features and platform announcements' },
+                    { key: 'newApplication',      label: 'New Application',      desc: 'When a candidate applies to one of your jobs' },
+                    { key: 'assessmentComplete',  label: 'Assessment Complete',  desc: 'When a candidate finishes an assessment' },
+                    { key: 'interviewScheduled',  label: 'Interview Activity',   desc: 'When a candidate completes an interview' },
                   ].map(item => (
                     <div key={item.key} className="flex items-center justify-between py-3.5 gap-4 first:pt-0 last:pb-0">
                       <div>
@@ -871,9 +888,8 @@ export default function SettingsPage() {
               <Section title="In-App Notifications" description="Control real-time alerts inside the dashboard">
                 <div className="space-y-0 divide-y divide-[#F5F3EF]">
                   {[
-                    { key: 'stageChange' as const,        label: 'Stage Change Alerts',  desc: 'Show a banner when a candidate changes pipeline stage' },
-                    { key: 'scoreAvailable' as const,     label: 'Score Available',       desc: 'Alert when AI analysis scores are ready' },
-                    { key: 'systemAnnouncements' as const, label: 'System Announcements', desc: 'Maintenance windows and critical updates' },
+                    { key: 'stageChange' as const,    label: 'Stage Change Alerts', desc: 'Alert when a candidate changes pipeline stage' },
+                    { key: 'scoreAvailable' as const, label: 'Score Available',     desc: 'Alert when AI screening or interview scores are ready' },
                   ].map(item => (
                     <div key={item.key} className="flex items-center justify-between py-3.5 gap-4 first:pt-0 last:pb-0">
                       <div>

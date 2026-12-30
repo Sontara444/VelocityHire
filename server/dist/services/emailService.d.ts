@@ -27,5 +27,6 @@ export declare function notifyUser(params: {
     respectPreferences?: boolean;
     ctaLabel?: string;
     eventKey?: string;
+    isScoreAlert?: boolean;
 }): Promise<void>;
 //# sourceMappingURL=emailService.d.ts.map

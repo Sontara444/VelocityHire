@@ -10,6 +10,7 @@ const aiService_1 = require("../services/aiService");
 const organization_1 = require("../utils/organization");
 const jobCounters_1 = require("../utils/jobCounters");
 const assessmentHelpers_1 = require("../utils/assessmentHelpers");
+const orgSettings_1 = require("../utils/orgSettings");
 const router = (0, express_1.Router)();
 async function enrichJobsWithCounts(jobs) {
     if (jobs.length === 0)
@@ -101,6 +102,10 @@ router.post('/generate-description', (0, auth_1.requireRole)('recruiter', 'admin
     if (!parsed.success) {
         throw new errorHandler_1.CustomError(parsed.error.errors[0].message, 400);
     }
+    const organizationId = await (0, organization_1.resolveOrgId)(req.user);
+    if (organizationId) {
+        await (0, orgSettings_1.requireOrgFeature)(organizationId, 'aiEnabled');
+    }
     const generated = await (0, aiService_1.generateJobDescription)(parsed.data.title, parsed.data.department, parsed.data.experience, parsed.data.skills);
     res.json({ success: true, data: generated });
 }));
@@ -161,12 +166,14 @@ router.post('/', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandler
     if (!organizationId) {
         throw new errorHandler_1.CustomError('User account not found', 404);
     }
+    await (0, orgSettings_1.checkOrgJobLimit)(organizationId);
     const job = new Job_1.Job({
         ...parsed.data,
         organizationId,
         recruiterId: req.user.userId,
     });
     await job.save();
+    await (0, orgSettings_1.syncOrgJobCount)(organizationId);
     res.status(201).json({ success: true, data: job });
 }));
 // GET /api/jobs/:id
@@ -193,9 +200,19 @@ router.put('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandl
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Job not found', 404);
+    const existingJob = await Job_1.Job.findOne({ _id: req.params.id, organizationId });
+    if (!existingJob) {
+        throw new errorHandler_1.CustomError('Job not found', 404);
+    }
+    if (existingJob.status === 'closed' && parsed.data.status && parsed.data.status !== 'closed') {
+        await (0, orgSettings_1.checkOrgJobLimit)(organizationId);
+    }
     const job = await Job_1.Job.findOneAndUpdate({ _id: req.params.id, organizationId }, { $set: parsed.data }, { new: true, runValidators: true });
     if (!job) {
         throw new errorHandler_1.CustomError('Job not found', 404);
+    }
+    if (parsed.data.status !== undefined) {
+        await (0, orgSettings_1.syncOrgJobCount)(organizationId);
     }
     const [data] = await enrichJobsWithCounts([job]);
     res.json({ success: true, data });
@@ -209,6 +226,7 @@ router.delete('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHa
     if (!job) {
         throw new errorHandler_1.CustomError('Job not found', 404);
     }
+    await (0, orgSettings_1.syncOrgJobCount)(organizationId);
     res.json({ success: true, message: 'Job closed successfully', data: job });
 }));
 // GET /api/jobs/:id/applications
@@ -258,10 +276,18 @@ router.post('/:id/publish', (0, auth_1.requireRole)('recruiter', 'admin'), (0, e
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Job not found', 404);
+    const existingJob = await Job_1.Job.findOne({ _id: req.params.id, organizationId });
+    if (!existingJob) {
+        throw new errorHandler_1.CustomError('Job not found', 404);
+    }
+    if (existingJob.status === 'closed') {
+        await (0, orgSettings_1.checkOrgJobLimit)(organizationId);
+    }
     const job = await Job_1.Job.findOneAndUpdate({ _id: req.params.id, organizationId }, { $set: { status: 'active' } }, { new: true });
     if (!job) {
         throw new errorHandler_1.CustomError('Job not found', 404);
     }
+    await (0, orgSettings_1.syncOrgJobCount)(organizationId);
     res.json({ success: true, message: 'Job published', data: job });
 }));
 exports.default = router;

@@ -840,7 +840,7 @@ function ProctoringTab({ report }: { report: ApiReport }) {
 
       <div className="grid grid-cols-2 gap-3">
         {[
-          { label: 'Face Detection',  value: `${pr.faceDetectionRate}%`, icon: Activity,   color: pr.faceDetectionRate >= 90 ? '#16A34A' : '#D97706' },
+          { label: 'Camera Presence', value: `${pr.faceDetectionRate}%`, icon: Activity,   color: pr.faceDetectionRate >= 85 ? '#16A34A' : '#D97706' },
           { label: 'Tab Switches',    value: String(pr.tabSwitches),     icon: Activity,   color: pr.tabSwitches === 0 ? '#16A34A' : '#D97706' },
           { label: 'Risk Score',      value: `${pr.riskScore}/100`,      icon: Shield,     color: pr.riskScore <= 20 ? '#16A34A' : '#D97706' },
           { label: 'Identity',        value: pr.identityVerified ? 'Verified' : 'Not verified', icon: CheckCircle, color: pr.identityVerified ? '#16A34A' : '#DC2626' },

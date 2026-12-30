@@ -8,6 +8,7 @@ import { generateJobDescription } from '../services/aiService'
 import { resolveOrgId } from '../utils/organization'
 import { getJobStageCounts } from '../utils/jobCounters'
 import { deriveAssessmentStatus } from '../utils/assessmentHelpers'
+import { checkOrgJobLimit, requireOrgFeature, syncOrgJobCount } from '../utils/orgSettings'
 
 const router = Router()
 
@@ -116,6 +117,11 @@ router.post(
       throw new CustomError(parsed.error.errors[0].message, 400)
     }
 
+    const organizationId = await resolveOrgId(req.user!)
+    if (organizationId) {
+      await requireOrgFeature(organizationId, 'aiEnabled')
+    }
+
     const generated = await generateJobDescription(
       parsed.data.title,
       parsed.data.department,
@@ -198,6 +204,8 @@ router.post(
       throw new CustomError('User account not found', 404)
     }
 
+    await checkOrgJobLimit(organizationId)
+
     const job = new Job({
       ...parsed.data,
       organizationId,
@@ -205,6 +213,7 @@ router.post(
     })
 
     await job.save()
+    await syncOrgJobCount(organizationId)
 
     res.status(201).json({ success: true, data: job })
   })
@@ -245,6 +254,14 @@ router.put(
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Job not found', 404)
 
+    const existingJob = await Job.findOne({ _id: req.params.id, organizationId })
+    if (!existingJob) {
+      throw new CustomError('Job not found', 404)
+    }
+    if (existingJob.status === 'closed' && parsed.data.status && parsed.data.status !== 'closed') {
+      await checkOrgJobLimit(organizationId)
+    }
+
     const job = await Job.findOneAndUpdate(
       { _id: req.params.id, organizationId },
       { $set: parsed.data },
@@ -253,6 +270,9 @@ router.put(
 
     if (!job) {
       throw new CustomError('Job not found', 404)
+    }
+    if (parsed.data.status !== undefined) {
+      await syncOrgJobCount(organizationId)
     }
 
     const [data] = await enrichJobsWithCounts([job])
@@ -278,6 +298,8 @@ router.delete(
     if (!job) {
       throw new CustomError('Job not found', 404)
     }
+
+    await syncOrgJobCount(organizationId)
 
     res.json({ success: true, message: 'Job closed successfully', data: job })
   })
@@ -343,6 +365,14 @@ router.post(
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Job not found', 404)
 
+    const existingJob = await Job.findOne({ _id: req.params.id, organizationId })
+    if (!existingJob) {
+      throw new CustomError('Job not found', 404)
+    }
+    if (existingJob.status === 'closed') {
+      await checkOrgJobLimit(organizationId)
+    }
+
     const job = await Job.findOneAndUpdate(
       { _id: req.params.id, organizationId },
       { $set: { status: 'active' } },
@@ -352,6 +382,8 @@ router.post(
     if (!job) {
       throw new CustomError('Job not found', 404)
     }
+
+    await syncOrgJobCount(organizationId)
 
     res.json({ success: true, message: 'Job published', data: job })
   })

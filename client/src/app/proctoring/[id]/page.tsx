@@ -203,7 +203,7 @@ export default function ProctoringReportPage({ params }: { params: { id: string 
         },
         {
           icon: Eye,
-          label: 'Continuous Face Monitoring',
+          label: 'Continuous Camera Presence',
           status: pr.faceDetectionRate >= 85 ? 'good' : 'warning',
           statusLabel: `${pr.faceDetectionRate}%`,
         },
@@ -300,7 +300,7 @@ export default function ProctoringReportPage({ params }: { params: { id: string 
               <div className="bg-white border border-[#E8E4DD] rounded-xl p-5 shadow-sm">
                 <div className="flex items-center gap-2 mb-3">
                   <Eye className="w-4 h-4 text-[#6B6B6B]" strokeWidth={1.5} />
-                  <span className="text-xs text-[#6B6B6B] uppercase tracking-wide">Face Detection</span>
+                  <span className="text-xs text-[#6B6B6B] uppercase tracking-wide">Camera Presence</span>
                 </div>
                 <p className="text-2xl font-bold text-[#0F766E]">{pr.faceDetectionRate}%</p>
                 <p className="text-xs text-[#6B6B6B] mt-1">of session</p>

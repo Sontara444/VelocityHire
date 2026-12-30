@@ -3,6 +3,8 @@ import crypto from 'crypto'
 import { z } from 'zod'
 import { Organization } from '../models/Organization'
 import { User } from '../models/User'
+import { Job } from '../models/Job'
+import { Application } from '../models/Application'
 import { authMiddleware, requireRole } from '../middleware/auth'
 import { asyncWrapper, CustomError } from '../middleware/errorHandler'
 import { resolveOrgId } from '../utils/organization'
@@ -47,18 +49,40 @@ router.get(
       throw new CustomError('Organization not found', 404)
     }
 
-    const [organization, members] = await Promise.all([
+    const now = new Date()
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
+
+    const [organization, members, openJobs, monthlyCandidates] = await Promise.all([
       Organization.findById(organizationId),
       User.find({ organizationId })
         .select('name email role isActive lastLogin createdAt')
         .sort({ createdAt: 1 }),
+      Job.countDocuments({ organizationId, status: { $ne: 'closed' } }),
+      Application.countDocuments({ organizationId, createdAt: { $gte: monthStart } }),
     ])
 
     if (!organization) {
       throw new CustomError('Organization not found', 404)
     }
 
-    res.json({ success: true, data: { organization, members } })
+    if (organization.jobCount !== openJobs) {
+      organization.jobCount = openJobs
+      await Organization.findByIdAndUpdate(organizationId, { $set: { jobCount: openJobs } })
+    }
+
+    res.json({
+      success: true,
+      data: {
+        organization,
+        members,
+        usage: {
+          openJobs,
+          maxJobs: organization.settings?.maxJobs ?? 10,
+          monthlyCandidates,
+          maxCandidatesPerMonth: organization.settings?.maxCandidatesPerMonth ?? 100,
+        },
+      },
+    })
   })
 )
 

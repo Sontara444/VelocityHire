@@ -8,6 +8,8 @@ const crypto_1 = __importDefault(require("crypto"));
 const zod_1 = require("zod");
 const Organization_1 = require("../models/Organization");
 const User_1 = require("../models/User");
+const Job_1 = require("../models/Job");
+const Application_1 = require("../models/Application");
 const auth_1 = require("../middleware/auth");
 const errorHandler_1 = require("../middleware/errorHandler");
 const organization_1 = require("../utils/organization");
@@ -44,16 +46,36 @@ router.get('/', (0, errorHandler_1.asyncWrapper)(async (req, res) => {
     if (!organizationId) {
         throw new errorHandler_1.CustomError('Organization not found', 404);
     }
-    const [organization, members] = await Promise.all([
+    const now = new Date();
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const [organization, members, openJobs, monthlyCandidates] = await Promise.all([
         Organization_1.Organization.findById(organizationId),
         User_1.User.find({ organizationId })
             .select('name email role isActive lastLogin createdAt')
             .sort({ createdAt: 1 }),
+        Job_1.Job.countDocuments({ organizationId, status: { $ne: 'closed' } }),
+        Application_1.Application.countDocuments({ organizationId, createdAt: { $gte: monthStart } }),
     ]);
     if (!organization) {
         throw new errorHandler_1.CustomError('Organization not found', 404);
     }
-    res.json({ success: true, data: { organization, members } });
+    if (organization.jobCount !== openJobs) {
+        organization.jobCount = openJobs;
+        await Organization_1.Organization.findByIdAndUpdate(organizationId, { $set: { jobCount: openJobs } });
+    }
+    res.json({
+        success: true,
+        data: {
+            organization,
+            members,
+            usage: {
+                openJobs,
+                maxJobs: organization.settings?.maxJobs ?? 10,
+                monthlyCandidates,
+                maxCandidatesPerMonth: organization.settings?.maxCandidatesPerMonth ?? 100,
+            },
+        },
+    });
 }));
 // PUT /api/organization
 router.put('/', (0, errorHandler_1.asyncWrapper)(async (req, res) => {

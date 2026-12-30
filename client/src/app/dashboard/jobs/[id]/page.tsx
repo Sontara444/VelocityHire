@@ -146,6 +146,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const handleStatusChange = async (action: 'publish' | 'pause' | 'close') => {
     if (!job || actionBusy) return
     setActionBusy(true)
+    setScreeningMsg('')
     try {
       if (action === 'publish') {
         const res = await apiFetch<{ success: boolean; data: JobDetail }>(`/api/jobs/${job._id}/publish`, { method: 'POST' })
@@ -160,6 +161,8 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
         const res = await apiFetch<{ success: boolean; data: JobDetail }>(`/api/jobs/${job._id}`, { method: 'DELETE' })
         setJob(res.data)
       }
+    } catch (e) {
+      setScreeningMsg(e instanceof Error ? e.message : 'Failed to update job status')
     } finally {
       setActionBusy(false)
     }

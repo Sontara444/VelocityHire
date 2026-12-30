@@ -11,6 +11,7 @@ import { resolveOrgId } from '../utils/organization'
 import { notifyUser } from '../services/emailService'
 import { syncJobCounters } from '../utils/jobCounters'
 import { deriveAssessmentStatus } from '../utils/assessmentHelpers'
+import { requireOrgFeature } from '../utils/orgSettings'
 
 const router = Router()
 
@@ -102,6 +103,8 @@ router.post(
     if (!organizationId) {
       return res.json({ success: true, data: { screenedCount: 0, results: [] } })
     }
+
+    await requireOrgFeature(organizationId, 'aiEnabled')
 
     const filter: Record<string, unknown> = {
       organizationId,
@@ -219,6 +222,26 @@ router.post(
       await Promise.all(Array.from(touchedJobIds).map((id) => syncJobCounters(id)))
     }
 
+    if (results.length > 0) {
+      const linkTarget =
+        results.length === 1
+          ? `/dashboard/candidates/${results[0].applicationId}`
+          : '/dashboard/candidates'
+      const msg =
+        results.length === 1
+          ? `AI resume score ready for ${results[0].candidateName} (${results[0].score}/100).`
+          : `AI resume screening finished for ${results.length} candidates.`
+      await notifyUser({
+        userId: req.user!.userId,
+        type: 'application',
+        title: 'AI Screening Scores Ready',
+        message: msg,
+        link: linkTarget,
+        sendEmail: false,
+        isScoreAlert: true,
+      })
+    }
+
     res.json({
       success: true,
       data: {
@@ -242,6 +265,8 @@ router.post(
     if (!organizationId) {
       return res.json({ success: true, data: [] })
     }
+
+    await requireOrgFeature(organizationId, 'aiEnabled')
 
     const job = await Job.findOne({ _id: parsed.data.jobId, organizationId })
     if (!job) {

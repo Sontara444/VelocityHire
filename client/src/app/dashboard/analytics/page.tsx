@@ -16,7 +16,7 @@ import { apiFetch } from '@/lib/api'
 interface Overview {
   totalApplicants: number; hired: number; screened: number
   shortlisted: number; rejected: number; activeJobs: number
-  avgTimeToHire: number; costPerHire: number; conversionRate: number
+  avgTimeToHire: number; conversionRate: number
 }
 
 interface FunnelItem { stage: string; count: number; rate: number }

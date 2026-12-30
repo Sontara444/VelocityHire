@@ -18,6 +18,7 @@ import { resolveOrgId } from '../utils/organization'
 import { notifyUser, sendAssessmentInviteEmail } from '../services/emailService'
 import { syncJobCounters } from '../utils/jobCounters'
 import { deriveAssessmentStatus } from '../utils/assessmentHelpers'
+import { requireOrgFeature } from '../utils/orgSettings'
 
 const router = Router()
 
@@ -395,6 +396,12 @@ router.post(
       throw new CustomError(parsed.error.errors[0].message, 400)
     }
 
+    const organizationId = await resolveOrgId(req.user!)
+    if (organizationId) {
+      await requireOrgFeature(organizationId, 'assessmentsEnabled')
+      await requireOrgFeature(organizationId, 'aiEnabled')
+    }
+
     const { jobTitle, skills, count, type } = parsed.data
     const questions = await generateQuestions(jobTitle, skills, count, type)
     res.json({ success: true, data: questions })
@@ -415,6 +422,8 @@ router.post(
     if (!organizationId) {
       throw new CustomError('User account not found', 404)
     }
+
+    await requireOrgFeature(organizationId, 'assessmentsEnabled')
 
     const questionsWithIds = parsed.data.questions.map((q) => ({
       ...q,
@@ -527,6 +536,8 @@ router.get(
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Assessment not found', 404)
 
+    await requireOrgFeature(organizationId, 'assessmentsEnabled')
+
     const assessment = await Assessment.findOne({
       _id: req.params.id,
       organizationId,
@@ -576,6 +587,8 @@ router.put(
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Assessment not found', 404)
 
+    await requireOrgFeature(organizationId, 'assessmentsEnabled')
+
     const updateQuery: Record<string, unknown> = { $set: updateData }
     if (Object.keys(unsetData).length > 0) updateQuery.$unset = unsetData
 
@@ -600,6 +613,8 @@ router.delete(
   asyncWrapper(async (req: Request, res: Response) => {
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Assessment not found', 404)
+
+    await requireOrgFeature(organizationId, 'assessmentsEnabled')
 
     const assessment = await Assessment.findOneAndUpdate(
       { _id: req.params.id, organizationId },
@@ -631,6 +646,8 @@ router.post(
 
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Assessment not found', 404)
+
+    await requireOrgFeature(organizationId, 'assessmentsEnabled')
 
     const assessment = await Assessment.findOne({
       _id: req.params.id,
@@ -961,6 +978,8 @@ router.get(
   asyncWrapper(async (req: Request, res: Response) => {
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Assessment not found', 404)
+
+    await requireOrgFeature(organizationId, 'assessmentsEnabled')
 
     const assessment = await Assessment.findOne({
       _id: req.params.id,

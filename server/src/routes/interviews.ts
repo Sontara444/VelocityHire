@@ -11,6 +11,7 @@ import { resolveOrgId } from '../utils/organization'
 import { syncJobCounters } from '../utils/jobCounters'
 import { evaluateInterviewAnswers } from '../services/aiService'
 import { notifyUser } from '../services/emailService'
+import { requireOrgFeature } from '../utils/orgSettings'
 
 const router = Router()
 
@@ -481,7 +482,7 @@ router.post(
       parsed.data
 
     const existing = await findAuthorizedInterview(req.params.id, req.user!, [
-      { path: 'jobId', select: 'title description skills requirements' },
+      { path: 'jobId', select: 'title description skills requirements recruiterId organizationId' },
       { path: 'candidateId', select: 'name' },
     ])
 
@@ -560,6 +561,48 @@ router.post(
 
     if (interview.aiScores?.overall) {
       await syncApplicationInterviewScore(interview.applicationId, interview.aiScores.overall)
+    }
+
+    if (req.user!.role === 'candidate') {
+      try {
+        const job = existing.jobId as unknown as {
+          title?: string
+          recruiterId?: unknown
+          organizationId?: unknown
+        } | null
+        const cand = existing.candidateId as unknown as { name?: string } | null
+        const candName = cand?.name || 'Candidate'
+        const jobTitle = job?.title || 'Open Role'
+        const rec = job?.recruiterId
+          ? await User.findById(job.recruiterId).select('email preferences isActive').lean()
+          : job?.organizationId
+            ? await User.findOne({
+                organizationId: job.organizationId,
+                role: { $in: ['recruiter', 'admin'] },
+                isActive: true,
+              })
+                .select('email preferences isActive')
+                .lean()
+            : null
+
+        if (rec && rec.isActive !== false) {
+          const wantsEmail = rec.preferences?.notifications?.interviewScheduled !== false
+          await notifyUser({
+            userId: rec._id,
+            type: 'interview',
+            title: `Interview Completed — ${candName}`,
+            message: `${candName} completed the ${existing.type.toUpperCase()} interview for ${jobTitle}${interview.aiScores?.overall ? ` (AI Score: ${interview.aiScores.overall}/100)` : ''}.`,
+            link: `/dashboard/candidates/${interview.applicationId}`,
+            emailTo: rec.email,
+            sendEmail: wantsEmail,
+            isScoreAlert: Boolean(interview.aiScores?.overall),
+            ctaLabel: 'Review Interview Report',
+            eventKey: `iv-completed:${interview._id}`,
+          })
+        }
+      } catch {
+        // Non-fatal: recruiter notification error must not fail interview completion
+      }
     }
 
     res.json({ success: true, data: interview })
@@ -694,6 +737,11 @@ router.post(
       { path: 'candidateId', select: 'name' },
     ])
 
+    const organizationId = await resolveOrgId(req.user!)
+    if (organizationId) {
+      await requireOrgFeature(organizationId, 'aiEnabled')
+    }
+
     const job = interview.jobId as unknown as {
       title?: string
       description?: string
@@ -729,6 +777,16 @@ router.post(
     await interview.save()
 
     await syncApplicationInterviewScore(interview.applicationId, evaluation.scores.overall)
+
+    await notifyUser({
+      userId: req.user!.userId,
+      type: 'interview',
+      title: `AI Interview Score Ready — ${cand?.name || 'Candidate'}`,
+      message: `${evaluation.recommendation} (${evaluation.scores.overall}/100) for ${job?.title || 'Open Role'}.`,
+      link: `/dashboard/candidates/${interview.applicationId}`,
+      sendEmail: false,
+      isScoreAlert: true,
+    })
 
     res.json({ success: true, data: { interview, evaluation } })
   })

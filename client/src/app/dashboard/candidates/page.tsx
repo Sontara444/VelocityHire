@@ -278,6 +278,8 @@ function CandidatesContent() {
       setStageTarget(null)
       setActionNotice(`Stage updated to ${nextStage}`)
       await loadData()
+    } catch (e) {
+      setActionNotice(e instanceof Error ? e.message : 'Failed to update stage')
     } finally {
       setActionBusy(false)
     }
@@ -303,6 +305,8 @@ function CandidatesContent() {
       setInterviewTarget(null)
       setActionNotice('Interview scheduled')
       await loadData()
+    } catch (e) {
+      setActionNotice(e instanceof Error ? e.message : 'Failed to schedule interview')
     } finally {
       setActionBusy(false)
     }

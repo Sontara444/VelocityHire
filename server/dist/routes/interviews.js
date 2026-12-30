@@ -16,6 +16,7 @@ const organization_1 = require("../utils/organization");
 const jobCounters_1 = require("../utils/jobCounters");
 const aiService_1 = require("../services/aiService");
 const emailService_1 = require("../services/emailService");
+const orgSettings_1 = require("../utils/orgSettings");
 const router = (0, express_1.Router)();
 router.use(auth_1.authMiddleware);
 const STAGE_RANK = {
@@ -371,7 +372,7 @@ router.post('/:id/complete', (0, errorHandler_1.asyncWrapper)(async (req, res) =
     }
     const { aiScores, transcriptUrl, recordingUrl, proctoringReport, feedback, duration, answers } = parsed.data;
     const existing = await findAuthorizedInterview(req.params.id, req.user, [
-        { path: 'jobId', select: 'title description skills requirements' },
+        { path: 'jobId', select: 'title description skills requirements recruiterId organizationId' },
         { path: 'candidateId', select: 'name' },
     ]);
     const updateData = {
@@ -439,6 +440,43 @@ router.post('/:id/complete', (0, errorHandler_1.asyncWrapper)(async (req, res) =
     }
     if (interview.aiScores?.overall) {
         await syncApplicationInterviewScore(interview.applicationId, interview.aiScores.overall);
+    }
+    if (req.user.role === 'candidate') {
+        try {
+            const job = existing.jobId;
+            const cand = existing.candidateId;
+            const candName = cand?.name || 'Candidate';
+            const jobTitle = job?.title || 'Open Role';
+            const rec = job?.recruiterId
+                ? await User_1.User.findById(job.recruiterId).select('email preferences isActive').lean()
+                : job?.organizationId
+                    ? await User_1.User.findOne({
+                        organizationId: job.organizationId,
+                        role: { $in: ['recruiter', 'admin'] },
+                        isActive: true,
+                    })
+                        .select('email preferences isActive')
+                        .lean()
+                    : null;
+            if (rec && rec.isActive !== false) {
+                const wantsEmail = rec.preferences?.notifications?.interviewScheduled !== false;
+                await (0, emailService_1.notifyUser)({
+                    userId: rec._id,
+                    type: 'interview',
+                    title: `Interview Completed — ${candName}`,
+                    message: `${candName} completed the ${existing.type.toUpperCase()} interview for ${jobTitle}${interview.aiScores?.overall ? ` (AI Score: ${interview.aiScores.overall}/100)` : ''}.`,
+                    link: `/dashboard/candidates/${interview.applicationId}`,
+                    emailTo: rec.email,
+                    sendEmail: wantsEmail,
+                    isScoreAlert: Boolean(interview.aiScores?.overall),
+                    ctaLabel: 'Review Interview Report',
+                    eventKey: `iv-completed:${interview._id}`,
+                });
+            }
+        }
+        catch {
+            // Non-fatal: recruiter notification error must not fail interview completion
+        }
     }
     res.json({ success: true, data: interview });
 }));
@@ -536,6 +574,10 @@ router.post('/:id/ai-evaluate', (0, auth_1.requireRole)('recruiter', 'admin'), (
         { path: 'jobId', select: 'title description skills requirements' },
         { path: 'candidateId', select: 'name' },
     ]);
+    const organizationId = await (0, organization_1.resolveOrgId)(req.user);
+    if (organizationId) {
+        await (0, orgSettings_1.requireOrgFeature)(organizationId, 'aiEnabled');
+    }
     const job = interview.jobId;
     const cand = interview.candidateId;
     const evaluation = await (0, aiService_1.evaluateInterviewAnswers)({
@@ -563,6 +605,15 @@ router.post('/:id/ai-evaluate', (0, auth_1.requireRole)('recruiter', 'admin'), (
     interview.feedback = `${evaluation.recommendation} — ${evaluation.insights.join('. ')}.`;
     await interview.save();
     await syncApplicationInterviewScore(interview.applicationId, evaluation.scores.overall);
+    await (0, emailService_1.notifyUser)({
+        userId: req.user.userId,
+        type: 'interview',
+        title: `AI Interview Score Ready — ${cand?.name || 'Candidate'}`,
+        message: `${evaluation.recommendation} (${evaluation.scores.overall}/100) for ${job?.title || 'Open Role'}.`,
+        link: `/dashboard/candidates/${interview.applicationId}`,
+        sendEmail: false,
+        isScoreAlert: true,
+    });
     res.json({ success: true, data: { interview, evaluation } });
 }));
 exports.default = router;

@@ -218,6 +218,8 @@ export default function InterviewsPage() {
       setReschedTarget(null)
       setNotice('Interview rescheduled')
       await loadData()
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Failed to reschedule interview')
     } finally {
       setRescheduling(false)
     }
@@ -231,6 +233,8 @@ export default function InterviewsPage() {
       setReschedTarget(null)
       setNotice('Interview cancelled')
       await loadData()
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Failed to cancel interview')
     } finally {
       setRescheduling(false)
     }
@@ -264,6 +268,8 @@ export default function InterviewsPage() {
       setNotice(`AI graded ${iv.candidateId?.name ?? 'interview'}: ${res.data.evaluation.scores.overall}/100 (${res.data.evaluation.recommendation})`)
       if (reviewTarget?._id === iv._id) setReviewTarget(null)
       await loadData()
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Failed to run AI evaluation')
     } finally {
       setAiGradingId(null)
     }
@@ -287,6 +293,8 @@ export default function InterviewsPage() {
       setReviewTarget(null)
       setNotice('Interview review saved')
       await loadData()
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Failed to save interview review')
     } finally {
       setSubmittingReview(false)
     }

@@ -92,6 +92,7 @@ export default function JobsPage() {
   const [posting, setPosting] = useState(false)
   const [generatingAi, setGeneratingAi] = useState(false)
   const [postError, setPostError] = useState('')
+  const [actionError, setActionError] = useState('')
   const [step, setStep] = useState(1)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -172,6 +173,7 @@ export default function JobsPage() {
 
   const handleDuplicateJob = async (job: ApiJob) => {
     setOpenMenu(null)
+    setActionError('')
     try {
       const res = await apiFetch<{ success: boolean; data: ApiJob }>('/api/jobs', {
         method: 'POST',
@@ -188,11 +190,14 @@ export default function JobsPage() {
         }),
       })
       setJobs(prev => [res.data, ...prev])
-    } catch {}
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Failed to duplicate job')
+    }
   }
 
   const handleJobStatusAction = async (job: ApiJob, action: 'publish' | 'pause' | 'close') => {
     setOpenMenu(null)
+    setActionError('')
     try {
       if (action === 'publish') {
         const res = await apiFetch<{ success: boolean; data: ApiJob }>(`/api/jobs/${job._id}/publish`, { method: 'POST' })
@@ -207,7 +212,9 @@ export default function JobsPage() {
         const res = await apiFetch<{ success: boolean; data: ApiJob }>(`/api/jobs/${job._id}`, { method: 'DELETE' })
         setJobs(prev => prev.map(j => j._id === job._id ? res.data : j))
       }
-    } catch {}
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Failed to update job status')
+    }
   }
 
   const handleGenerateWithAI = async () => {
@@ -294,6 +301,13 @@ export default function JobsPage() {
           <Plus size={16} strokeWidth={1.5} />Post New Job
         </button>
       </div>
+
+      {actionError && (
+        <div className="mb-4 flex items-center justify-between gap-2 bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] rounded-lg px-4 py-2 text-xs">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError('')} className="cursor-pointer"><X size={13} /></button>
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">

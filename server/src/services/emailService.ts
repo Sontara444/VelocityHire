@@ -147,6 +147,7 @@ export async function notifyUser(params: {
   respectPreferences?: boolean
   ctaLabel?: string
   eventKey?: string
+  isScoreAlert?: boolean
 }): Promise<void> {
   const {
     userId,
@@ -183,6 +184,7 @@ export async function notifyUser(params: {
     }
     if (prefs?.inAppNotifications) {
       if (type === 'stage' && prefs.inAppNotifications.stageChange === false) allowInApp = false
+      if (params.isScoreAlert && prefs.inAppNotifications.scoreAvailable === false) allowInApp = false
     }
   } catch {
     // Non-fatal fallback: keep default delivery flags
