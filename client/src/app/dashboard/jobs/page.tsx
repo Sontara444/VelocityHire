@@ -106,7 +106,7 @@ export default function JobsPage() {
   })
 
   useEffect(() => {
-    apiFetch<{ success: boolean; data: ApiJob[] }>('/api/jobs')
+    apiFetch<{ success: boolean; data: ApiJob[] }>('/api/jobs?limit=50')
       .then(r => setJobs(r.data))
       .catch(() => {})
       .finally(() => setLoading(false))

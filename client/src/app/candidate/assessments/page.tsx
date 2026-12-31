@@ -79,7 +79,7 @@ function fmtDate(d: string): string {
 
 function PendingCard({ a }: { a: PendingAssessment }) {
   const TypeIcon = TYPE_ICON[a.type] ?? ListChecks
-  const href = a.assessmentId ? `/candidate/assessments/${a.assessmentId}?applicationId=${a.applicationId}` : '#'
+  const href = a.assessmentId ? `/candidate/assessments/${a.assessmentId}?applicationId=${a.applicationId}` : ''
   return (
     <div className="bg-white border border-[#E8E4DD] rounded-xl p-5 shadow-sm flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3">
@@ -111,10 +111,16 @@ function PendingCard({ a }: { a: PendingAssessment }) {
       <div className="bg-[#F5F3EF] h-1 rounded-full overflow-hidden mt-1">
         <div className="h-full w-0 bg-[#0F766E] rounded-full" />
       </div>
-      <Link href={href}
-        className="w-full flex items-center justify-center gap-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-lg py-2.5 text-sm font-medium transition-colors duration-200 cursor-pointer">
-        <Zap className="w-4 h-4" strokeWidth={1.5} />Start Assessment
-      </Link>
+      {href ? (
+        <Link href={href}
+          className="w-full flex items-center justify-center gap-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-lg py-2.5 text-sm font-medium transition-colors duration-200 cursor-pointer">
+          <Zap className="w-4 h-4" strokeWidth={1.5} />Start Assessment
+        </Link>
+      ) : (
+        <div className="w-full flex items-center justify-center gap-2 bg-[#F5F3EF] text-[#6B6B6B] rounded-lg py-2.5 text-xs font-medium">
+          <Clock className="w-3.5 h-3.5" strokeWidth={1.5} />Assessment link pending — awaiting recruiter
+        </div>
+      )}
     </div>
   )
 }

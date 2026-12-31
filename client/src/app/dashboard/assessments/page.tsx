@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   ClipboardCheck, Plus, Search, Clock, Award, CheckCircle,
-  Users, Sparkles, Trash2, Send, BarChart2, X, Edit3,
+  Users, Sparkles, Trash2, Send, BarChart2, X, Edit3, RotateCcw,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 
@@ -138,6 +138,7 @@ export default function DashboardAssessmentsPage() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState('all')
+  const [actionError, setActionError] = useState('')
 
   // Create / Edit Modal
   const [modalOpen, setModalOpen] = useState(false)
@@ -287,19 +288,31 @@ export default function DashboardAssessmentsPage() {
   }
 
   const handleToggleActive = async (a: ApiAssessment) => {
-    if (a.isActive) {
-      await apiFetch(`/api/assessments/${a._id}`, { method: 'DELETE' })
-    } else {
-      await apiFetch(`/api/assessments/${a._id}`, { method: 'PUT', body: JSON.stringify({ title: a.title }) })
+    setActionError('')
+    try {
+      if (a.isActive) {
+        await apiFetch(`/api/assessments/${a._id}`, { method: 'DELETE' })
+      } else {
+        await apiFetch(`/api/assessments/${a._id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ isActive: true }),
+        })
+      }
+      await loadAll()
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Failed to update assessment status')
     }
-    await loadAll()
   }
 
   const handleOpenAssign = (a: ApiAssessment) => {
     setAssignTarget(a)
     setAssignMsg('')
     setDevAssessmentUrl('')
-    setSelectedAppId(candidates[0]?._id ?? '')
+    const linkedJobId = typeof a.jobId === 'object' && a.jobId ? a.jobId._id : String(a.jobId ?? '')
+    const jobMatch = linkedJobId
+      ? candidates.find(c => c.jobId?._id === linkedJobId)
+      : undefined
+    setSelectedAppId(jobMatch?._id ?? candidates[0]?._id ?? '')
   }
 
   const handleAssignSubmit = async () => {
@@ -338,6 +351,9 @@ export default function DashboardAssessmentsPage() {
     try {
       const res = await apiFetch<{ success: boolean; data: ResultsResponse }>(`/api/assessments/${a._id}/results`)
       setResultsData(res.data)
+    } catch (e) {
+      setResultsOpen(false)
+      setActionError(e instanceof Error ? e.message : 'Failed to load assessment results')
     } finally {
       setLoadingResults(false)
     }
@@ -370,6 +386,13 @@ export default function DashboardAssessmentsPage() {
           <Plus size={16} strokeWidth={1.5} />Create Assessment
         </button>
       </div>
+
+      {actionError && (
+        <div className="mb-4 flex items-center justify-between gap-2 bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] rounded-lg px-4 py-2 text-xs">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError('')} className="cursor-pointer"><X size={13} /></button>
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
@@ -479,12 +502,14 @@ export default function DashboardAssessmentsPage() {
                       className="flex items-center gap-1 text-xs border border-[#E8E4DD] hover:bg-[#F5F3EF] text-[#6B6B6B] px-2.5 py-1.5 rounded-lg cursor-pointer">
                       <Edit3 size={12} />Edit
                     </button>
-                    {a.isActive && (
-                      <button onClick={() => handleToggleActive(a)}
-                        className="flex items-center gap-1 text-xs border border-[#FECACA] hover:bg-[#FEF2F2] text-[#DC2626] px-2.5 py-1.5 rounded-lg cursor-pointer">
-                        <Trash2 size={12} />Deactivate
-                      </button>
-                    )}
+                    <button onClick={() => handleToggleActive(a)}
+                      className={`flex items-center gap-1 text-xs border px-2.5 py-1.5 rounded-lg cursor-pointer ${
+                        a.isActive
+                          ? 'border-[#FECACA] hover:bg-[#FEF2F2] text-[#DC2626]'
+                          : 'border-[#BBF7D0] hover:bg-[#F0FDF4] text-[#16A34A]'
+                      }`}>
+                      {a.isActive ? <><Trash2 size={12} />Deactivate</> : <><RotateCcw size={12} />Reactivate</>}
+                    </button>
                   </div>
                   <button onClick={() => handleOpenAssign(a)} disabled={!a.isActive}
                     className="flex items-center gap-1.5 bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-40 text-white text-xs px-3 py-1.5 rounded-lg cursor-pointer font-medium">

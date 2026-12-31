@@ -251,6 +251,7 @@ const assessmentSchema = zod_1.z.object({
     timeLimit: zod_1.z.number().min(1),
     passingScore: zod_1.z.number().min(0).max(100),
     dueDate: zod_1.z.string().optional().nullable(),
+    isActive: zod_1.z.boolean().optional(),
     questions: zod_1.z.array(questionSchema).default([]),
 });
 function parseDueDateInput(raw) {
@@ -433,7 +434,6 @@ router.get('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandl
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Assessment not found', 404);
-    await (0, orgSettings_1.requireOrgFeature)(organizationId, 'assessmentsEnabled');
     const assessment = await Assessment_1.Assessment.findOne({
         _id: req.params.id,
         organizationId,
@@ -477,7 +477,10 @@ router.put('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHandl
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Assessment not found', 404);
-    await (0, orgSettings_1.requireOrgFeature)(organizationId, 'assessmentsEnabled');
+    const isToggleActiveOnly = Object.keys(parsed.data).length === 1 && typeof parsed.data.isActive === 'boolean';
+    if (!isToggleActiveOnly) {
+        await (0, orgSettings_1.requireOrgFeature)(organizationId, 'assessmentsEnabled');
+    }
     const updateQuery = { $set: updateData };
     if (Object.keys(unsetData).length > 0)
         updateQuery.$unset = unsetData;
@@ -492,7 +495,6 @@ router.delete('/:id', (0, auth_1.requireRole)('recruiter', 'admin'), (0, errorHa
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Assessment not found', 404);
-    await (0, orgSettings_1.requireOrgFeature)(organizationId, 'assessmentsEnabled');
     const assessment = await Assessment_1.Assessment.findOneAndUpdate({ _id: req.params.id, organizationId }, { $set: { isActive: false } }, { new: true });
     if (!assessment) {
         throw new errorHandler_1.CustomError('Assessment not found', 404);
@@ -790,7 +792,6 @@ router.get('/:id/results', (0, auth_1.requireRole)('recruiter', 'admin'), (0, er
     const organizationId = await (0, organization_1.resolveOrgId)(req.user);
     if (!organizationId)
         throw new errorHandler_1.CustomError('Assessment not found', 404);
-    await (0, orgSettings_1.requireOrgFeature)(organizationId, 'assessmentsEnabled');
     const assessment = await Assessment_1.Assessment.findOne({
         _id: req.params.id,
         organizationId,

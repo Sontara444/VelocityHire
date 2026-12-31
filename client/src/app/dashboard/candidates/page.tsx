@@ -604,7 +604,15 @@ function CandidatesContent() {
                             Schedule Interview
                           </button>
                           <button
-                            onClick={() => { setActiveRowMenu(null); setAssessTarget(app) }}
+                            onClick={() => {
+                              setActiveRowMenu(null)
+                              const matched = assessmentsList.find(a => {
+                                const linked = typeof a.jobId === 'object' && a.jobId ? a.jobId._id : a.jobId
+                                return linked === app.jobId?._id
+                              })
+                              setSelectedAssessId(matched?._id ?? assessmentsList[0]?._id ?? '')
+                              setAssessTarget(app)
+                            }}
                             className="w-full text-left px-3 py-2 text-xs text-[#1C1C1C] hover:bg-[#F5F3EF] cursor-pointer">
                             Send Assessment
                           </button>

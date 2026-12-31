@@ -25,7 +25,7 @@ interface AppDetail {
     skills?: string[]
     description?: string
     requirements?: string[]
-  }
+  } | null
   stage: string
   scores: { overall?: number; resume?: number; assessment?: number; interview?: number }
   aiAnalysis?: { recommendation: string; strengths: string[]; weaknesses: string[]; fitScore: number }
@@ -219,8 +219,10 @@ export default function CandidateApplicationDetail({ params }: { params: { id: s
   }
 
   const job = app.jobId
+  const jobTitle = job?.title ?? 'Position'
+  const jobInitials = jobTitle.split(' ').slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'JB'
   const stageStyle = STAGE_COLORS[app.stage] ?? STAGE_COLORS['applied']
-  const action = nextAction(app.stage, job.title)
+  const action = nextAction(app.stage, jobTitle)
   const scores = app.scores ?? {}
   const hasScores = scores.overall != null || scores.resume != null || scores.assessment != null || scores.interview != null
 
@@ -239,19 +241,19 @@ export default function CandidateApplicationDetail({ params }: { params: { id: s
           <div className="flex items-start justify-between gap-4">
             <div className="flex items-start gap-4">
               <div className="w-12 h-12 rounded-xl bg-[#0F766E] text-white text-lg font-bold flex items-center justify-center flex-shrink-0">
-                {job.title.split(' ').slice(0, 2).map(w => w[0]).join('').toUpperCase()}
+                {jobInitials}
               </div>
               <div>
-                <h1 className="text-xl font-semibold text-[#1C1C1C]">{job.title}</h1>
+                <h1 className="text-xl font-semibold text-[#1C1C1C]">{jobTitle}</h1>
                 <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-[#6B6B6B]">
                   <span className="flex items-center gap-1.5">
-                    <Briefcase className="w-3.5 h-3.5" strokeWidth={1.5} />{job.department}
+                    <Briefcase className="w-3.5 h-3.5" strokeWidth={1.5} />{job?.department ?? '—'}
                   </span>
                   <span className="flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5" strokeWidth={1.5} />{job.location}
+                    <MapPin className="w-3.5 h-3.5" strokeWidth={1.5} />{job?.location ?? 'Remote'}
                   </span>
                   <span className="flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5" strokeWidth={1.5} />{job.type}
+                    <Clock className="w-3.5 h-3.5" strokeWidth={1.5} />{job?.type ?? 'full-time'}
                   </span>
                 </div>
               </div>
@@ -387,19 +389,19 @@ export default function CandidateApplicationDetail({ params }: { params: { id: s
               {activeTab === 'job' && (
                 <div className="space-y-5">
                   <div className="flex flex-wrap gap-2">
-                    {[job.type, job.department, job.location].filter(Boolean).map(tag => (
+                    {[job?.type, job?.department, job?.location].filter(Boolean).map(tag => (
                       <span key={tag} className="text-xs bg-[#F5F3EF] border border-[#E8E4DD] text-[#6B6B6B] px-3 py-1.5 rounded-full">{tag}</span>
                     ))}
                   </div>
 
-                  {job.description && (
+                  {job?.description && (
                     <div>
                       <h3 className="text-sm font-semibold text-[#1C1C1C] mb-2">About the Role</h3>
                       <p className="text-sm text-[#6B6B6B] leading-relaxed">{job.description}</p>
                     </div>
                   )}
 
-                  {job.requirements && job.requirements.length > 0 && (
+                  {job?.requirements && job.requirements.length > 0 && (
                     <div>
                       <h3 className="text-sm font-semibold text-[#1C1C1C] mb-2">Requirements</h3>
                       <ul className="space-y-1.5">
@@ -412,7 +414,7 @@ export default function CandidateApplicationDetail({ params }: { params: { id: s
                     </div>
                   )}
 
-                  {job.skills && job.skills.length > 0 && (
+                  {job?.skills && job.skills.length > 0 && (
                     <div>
                       <h3 className="text-sm font-semibold text-[#1C1C1C] mb-2">Skills</h3>
                       <div className="flex flex-wrap gap-2">
@@ -423,7 +425,7 @@ export default function CandidateApplicationDetail({ params }: { params: { id: s
                     </div>
                   )}
 
-                  {!job.description && !job.requirements?.length && !job.skills?.length && (
+                  {!job?.description && !job?.requirements?.length && !job?.skills?.length && (
                     <p className="text-sm text-[#9CA3AF] text-center py-4">No additional job details available</p>
                   )}
                 </div>

@@ -306,6 +306,7 @@ const assessmentSchema = z.object({
   timeLimit: z.number().min(1),
   passingScore: z.number().min(0).max(100),
   dueDate: z.string().optional().nullable(),
+  isActive: z.boolean().optional(),
   questions: z.array(questionSchema).default([]),
 })
 
@@ -536,8 +537,6 @@ router.get(
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Assessment not found', 404)
 
-    await requireOrgFeature(organizationId, 'assessmentsEnabled')
-
     const assessment = await Assessment.findOne({
       _id: req.params.id,
       organizationId,
@@ -587,7 +586,11 @@ router.put(
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Assessment not found', 404)
 
-    await requireOrgFeature(organizationId, 'assessmentsEnabled')
+    const isToggleActiveOnly =
+      Object.keys(parsed.data).length === 1 && typeof parsed.data.isActive === 'boolean'
+    if (!isToggleActiveOnly) {
+      await requireOrgFeature(organizationId, 'assessmentsEnabled')
+    }
 
     const updateQuery: Record<string, unknown> = { $set: updateData }
     if (Object.keys(unsetData).length > 0) updateQuery.$unset = unsetData
@@ -613,8 +616,6 @@ router.delete(
   asyncWrapper(async (req: Request, res: Response) => {
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Assessment not found', 404)
-
-    await requireOrgFeature(organizationId, 'assessmentsEnabled')
 
     const assessment = await Assessment.findOneAndUpdate(
       { _id: req.params.id, organizationId },
@@ -978,8 +979,6 @@ router.get(
   asyncWrapper(async (req: Request, res: Response) => {
     const organizationId = await resolveOrgId(req.user!)
     if (!organizationId) throw new CustomError('Assessment not found', 404)
-
-    await requireOrgFeature(organizationId, 'assessmentsEnabled')
 
     const assessment = await Assessment.findOne({
       _id: req.params.id,
