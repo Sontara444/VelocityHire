@@ -111,77 +111,177 @@ function Avatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' }) {
   )
 }
 
-function KanbanCard({ app }: { app: ApiApplication }) {
+function KanbanCard({
+  app,
+  stageColor,
+  menuOpen,
+  onToggleMenu,
+  onMoveStage,
+  onScheduleInterview,
+  onSendAssessment,
+  onReject,
+}: {
+  app: ApiApplication
+  stageColor: string
+  menuOpen: boolean
+  onToggleMenu: () => void
+  onMoveStage: () => void
+  onScheduleInterview: () => void
+  onSendAssessment: () => void
+  onReject: () => void
+}) {
   const name = app.candidateId?.name ?? 'Unknown'
   const role = app.jobId?.title ?? '—'
   const score = app.scores?.overall ?? 0
   return (
-    <Link href={`/dashboard/candidates/${app._id}`}>
-      <motion.div
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="bg-white border border-[#E8E4DD] rounded-xl p-4 mb-2.5 hover:shadow-[0_2px_8px_0_rgba(0,0,0,0.06)] transition-shadow cursor-pointer"
+    <div className="relative group" data-action-menu>
+      <Link href={`/dashboard/candidates/${app._id}`} className="block">
+        <div
+          className="bg-white border border-[#E8E4DD] rounded-xl p-3.5 hover:border-[#0F766E]/45 hover:shadow-sm transition-all cursor-pointer relative overflow-hidden"
+          style={{ borderLeftWidth: '3px', borderLeftColor: stageColor }}
+        >
+          <div className="flex items-start gap-2.5 mb-2 pr-6">
+            <Avatar name={name} size="sm" />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold text-[#1C1C1C] truncate leading-tight">{name}</p>
+              <p className="text-xs text-[#6B6B6B] truncate capitalize mt-0.5">{role}</p>
+            </div>
+            {score > 0 && (
+              <span className={`text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded-md flex-shrink-0 ${getScoreStyle(score)}`}>
+                {score}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-[#9CA3AF] text-[11px] pt-2 border-t border-[#F5F3EF]">
+            <span className="flex items-center gap-1 truncate">
+              <Clock className="w-3 h-3 flex-shrink-0" strokeWidth={1.5} />
+              {fmtDate(app.createdAt)}
+            </span>
+            {app.jobId?.location && (
+              <span className="flex items-center gap-1 truncate">
+                <MapPin className="w-3 h-3 flex-shrink-0" strokeWidth={1.5} />
+                {app.jobId.location}
+              </span>
+            )}
+          </div>
+
+          {app.assessmentStatus && (
+            <div className="mt-2.5">
+              <span
+                className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full"
+                style={{
+                  color: ASSESSMENT_STATUS_META[app.assessmentStatus].color,
+                  backgroundColor: ASSESSMENT_STATUS_META[app.assessmentStatus].bg,
+                }}
+              >
+                Assessment: {ASSESSMENT_STATUS_META[app.assessmentStatus].label}
+              </span>
+            </div>
+          )}
+        </div>
+      </Link>
+
+      <button
+        type="button"
+        onClick={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          onToggleMenu()
+        }}
+        aria-label="Candidate actions"
+        className={`absolute top-2.5 right-2.5 p-1 rounded-md text-[#9CA3AF] hover:text-[#1C1C1C] hover:bg-[#F5F3EF] transition-opacity cursor-pointer ${
+          menuOpen ? 'opacity-100 bg-[#F5F3EF] text-[#1C1C1C]' : 'opacity-0 group-hover:opacity-100'
+        }`}
       >
-        <div className="flex items-center gap-2.5 mb-2">
-          <Avatar name={name} />
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-[#1C1C1C] truncate">{name}</p>
-          </div>
-          {score > 0 && (
-            <span className={`text-xs font-mono font-semibold px-2 py-0.5 rounded-md flex-shrink-0 ${getScoreStyle(score)}`}>
-              {score}
-            </span>
-          )}
+        <MoreHorizontal className="w-4 h-4" strokeWidth={1.5} />
+      </button>
+
+      {menuOpen && (
+        <div className="absolute right-2 top-9 z-40 w-44 bg-white border border-[#E8E4DD] rounded-xl shadow-lg py-1 overflow-hidden">
+          <button
+            onClick={onMoveStage}
+            className="w-full text-left px-3 py-2 text-xs text-[#1C1C1C] hover:bg-[#F5F3EF] cursor-pointer"
+          >
+            Move Stage
+          </button>
+          <button
+            onClick={onScheduleInterview}
+            className="w-full text-left px-3 py-2 text-xs text-[#1C1C1C] hover:bg-[#F5F3EF] cursor-pointer"
+          >
+            Schedule Interview
+          </button>
+          <button
+            onClick={onSendAssessment}
+            className="w-full text-left px-3 py-2 text-xs text-[#1C1C1C] hover:bg-[#F5F3EF] cursor-pointer"
+          >
+            Send Assessment
+          </button>
+          <button
+            onClick={onReject}
+            className="w-full text-left px-3 py-2 text-xs text-[#DC2626] hover:bg-[#FEF2F2] cursor-pointer"
+          >
+            Reject
+          </button>
         </div>
-        <p className="text-xs text-[#6B6B6B] truncate mb-2.5">{role}</p>
-        <div className="flex items-center gap-3">
-          <span className="flex items-center gap-1 text-[#9CA3AF] text-[10px]">
-            <Clock className="w-3 h-3" strokeWidth={1.5} />
-            {fmtDate(app.createdAt)}
-          </span>
-          {app.jobId?.location && (
-            <span className="flex items-center gap-1 text-[#9CA3AF] text-[10px]">
-              <MapPin className="w-3 h-3" strokeWidth={1.5} />
-              {app.jobId.location}
-            </span>
-          )}
-        </div>
-        {app.assessmentStatus && (
-          <div className="mt-2">
-            <span
-              className="inline-block text-[10px] font-medium px-2 py-0.5 rounded-full"
-              style={{
-                color: ASSESSMENT_STATUS_META[app.assessmentStatus].color,
-                backgroundColor: ASSESSMENT_STATUS_META[app.assessmentStatus].bg,
-              }}
-            >
-              Assessment: {ASSESSMENT_STATUS_META[app.assessmentStatus].label}
-            </span>
-          </div>
-        )}
-      </motion.div>
-    </Link>
+      )}
+    </div>
   )
 }
 
-function KanbanColumn({ label, color, count, apps }: {
-  stageId: string; label: string; color: string; count: number; apps: ApiApplication[]
+function KanbanColumn({
+  label,
+  color,
+  count,
+  apps,
+  activeCardMenu,
+  onToggleCardMenu,
+  onMoveStage,
+  onScheduleInterview,
+  onSendAssessment,
+  onReject,
+}: {
+  stageId: string
+  label: string
+  color: string
+  count: number
+  apps: ApiApplication[]
+  activeCardMenu: string | null
+  onToggleCardMenu: (id: string) => void
+  onMoveStage: (app: ApiApplication) => void
+  onScheduleInterview: (app: ApiApplication) => void
+  onSendAssessment: (app: ApiApplication) => void
+  onReject: (app: ApiApplication) => void
 }) {
   return (
-    <div className="min-w-[260px] flex-shrink-0">
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
+    <div className="flex-1 min-w-[205px] bg-[#F5F3EF]/80 border border-[#E8E4DD] rounded-2xl p-3 flex flex-col min-h-[440px]">
+      <div className="flex items-center justify-between px-1 pb-2.5 mb-2.5 border-b border-[#E8E4DD]/80">
+        <div className="flex items-center gap-2 min-w-0">
           <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: color }} />
-          <span className="text-sm font-medium text-[#1C1C1C]">{label}</span>
+          <span className="text-xs font-semibold text-[#1C1C1C] tracking-tight truncate">{label}</span>
         </div>
-        <span className="bg-[#F5F3EF] text-[#6B6B6B] text-xs font-medium rounded-full px-2 py-0.5">{count}</span>
+        <span className="bg-white border border-[#E8E4DD] text-[#6B6B6B] text-[11px] font-semibold rounded-full px-2 py-0.5 tabular-nums">
+          {count}
+        </span>
       </div>
-      <div>
-        {apps.map(app => <KanbanCard key={app._id} app={app} />)}
+      <div className="flex-1 flex flex-col gap-2.5">
+        {apps.map(app => (
+          <KanbanCard
+            key={app._id}
+            app={app}
+            stageColor={color}
+            menuOpen={activeCardMenu === app._id}
+            onToggleMenu={() => onToggleCardMenu(app._id)}
+            onMoveStage={() => onMoveStage(app)}
+            onScheduleInterview={() => onScheduleInterview(app)}
+            onSendAssessment={() => onSendAssessment(app)}
+            onReject={() => onReject(app)}
+          />
+        ))}
         {apps.length === 0 && (
-          <div className="border-2 border-dashed border-[#E8E4DD] rounded-xl py-8 flex flex-col items-center justify-center gap-1.5">
-            <Users className="w-4 h-4 text-[#9CA3AF]" strokeWidth={1.5} />
-            <span className="text-xs text-[#9CA3AF]">No candidates</span>
+          <div className="flex-1 border border-dashed border-[#DFDAD0] bg-white/40 rounded-xl flex flex-col items-center justify-center gap-1.5 py-10 text-center">
+            <Users className="w-4 h-4 text-[#C2BDB2]" strokeWidth={1.5} />
+            <span className="text-[11px] text-[#9CA3AF]">No candidates</span>
           </div>
         )}
       </div>
@@ -202,6 +302,7 @@ function CandidatesContent() {
   const [jobFilter, setJobFilter] = useState(initialJob)
   const [minScoreFilter, setMinScoreFilter] = useState('')
   const [filterOpen, setFilterOpen] = useState(false)
+  const [hideEmptyCols, setHideEmptyCols] = useState(false)
   const [activeRowMenu, setActiveRowMenu] = useState<string | null>(null)
   const [candidates, setCandidates] = useState<ApiApplication[]>([])
   const [jobsList, setJobsList] = useState<CandidateJob[]>([])
@@ -266,6 +367,16 @@ function CandidatesContent() {
     document.addEventListener('mousedown', handleOutside)
     return () => document.removeEventListener('mousedown', handleOutside)
   }, [activeRowMenu])
+
+  const openSendAssessment = (app: ApiApplication) => {
+    setActiveRowMenu(null)
+    const matched = assessmentsList.find(a => {
+      const linked = typeof a.jobId === 'object' && a.jobId ? a.jobId._id : a.jobId
+      return linked === app.jobId?._id
+    })
+    setSelectedAssessId(matched?._id ?? assessmentsList[0]?._id ?? '')
+    setAssessTarget(app)
+  }
 
   const handleStageUpdate = async (appId: string, nextStage: string) => {
     setActionBusy(true)
@@ -360,11 +471,17 @@ function CandidatesContent() {
   }, {} as Record<string, ApiApplication[]>)
 
   const hasActiveFilters = stageFilter !== 'all' || jobFilter !== 'all' || minScoreFilter !== '' || search !== ''
+  const visibleKanbanStages = STAGES.filter(s => {
+    if (stageFilter !== 'all' && stageFilter !== s.id) return false
+    if (hideEmptyCols && (byStage[s.id]?.length ?? 0) === 0) return false
+    return true
+  })
+  const kanbanCount = visibleKanbanStages.reduce((sum, s) => sum + (byStage[s.id]?.length ?? 0), 0)
 
   return (
-    <div className="bg-[#FAF8F5] min-h-full p-8">
+    <div className="bg-[#FAF8F5] min-h-full p-8 flex flex-col">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
         <div>
           <h1 className="text-2xl font-semibold text-[#1C1C1C] tracking-tight">Candidate Pipeline</h1>
           <p className="text-[#6B6B6B] text-sm mt-1">Manage and track candidates across all hiring stages</p>
@@ -374,7 +491,7 @@ function CandidatesContent() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9CA3AF]" strokeWidth={1.5} />
             <input
               type="text"
-              placeholder="Search candidates..."
+              placeholder="Filter by name, role..."
               value={search}
               onChange={e => setSearch(e.target.value)}
               className="bg-white border border-[#E8E4DD] rounded-lg pl-9 pr-4 py-2 text-sm text-[#1C1C1C] placeholder-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-colors w-52"
@@ -461,37 +578,69 @@ function CandidatesContent() {
         </div>
       )}
 
-      {/* Stage pills */}
-      <div className="flex gap-2 mt-4 mb-6 flex-wrap">
-        {loading
-          ? Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-7 w-24 rounded-full" />)
-          : STAGES.map(stage => {
-            const active = stageFilter === stage.id
-            return (
+      {/* Summary / Stage bar */}
+      {view === 'list' ? (
+        <div className="flex gap-2 mb-5 flex-wrap">
+          {loading
+            ? Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-7 w-24 rounded-full" />)
+            : ALL_STAGE_OPTIONS.map(stage => {
+              const active = stageFilter === stage.id
+              return (
+                <button
+                  key={stage.id}
+                  onClick={() => setStageFilter(active ? 'all' : stage.id)}
+                  className={`border rounded-full px-3 py-1 text-xs flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    active ? 'bg-[#F0FDFA] border-[#0F766E]' : 'bg-white border-[#E8E4DD] hover:border-[#C8C4BD]'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: stage.color }} />
+                  <span className="text-[#6B6B6B]">{stage.label}</span>
+                  <span className="font-semibold" style={{ color: stage.color }}>{stageCounts[stage.id] ?? 0}</span>
+                </button>
+              )
+            })
+          }
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+          <div className="flex items-center gap-2 text-xs text-[#6B6B6B]">
+            <span className="bg-white border border-[#E8E4DD] rounded-full px-3 py-1 font-medium text-[#1C1C1C]">
+              {kanbanCount} {kanbanCount === 1 ? 'Candidate' : 'Candidates'}
+            </span>
+            {(stageCounts.rejected ?? 0) > 0 && (
               <button
-                key={stage.id}
-                onClick={() => setStageFilter(active ? 'all' : stage.id)}
-                className={`border rounded-full px-3 py-1 text-xs flex items-center gap-1.5 cursor-pointer transition-colors ${
-                  active ? 'bg-[#F0FDFA] border-[#0F766E]' : 'bg-white border-[#E8E4DD] hover:border-[#C8C4BD]'
-                }`}
+                type="button"
+                onClick={() => { setStageFilter('rejected'); setView('list') }}
+                className="bg-white border border-[#E8E4DD] hover:border-[#FECACA] text-[#DC2626] rounded-full px-3 py-1 font-medium transition-colors cursor-pointer"
               >
-                <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: stage.color }} />
-                <span className="text-[#6B6B6B]">{stage.label}</span>
-                <span className="font-semibold" style={{ color: stage.color }}>{stageCounts[stage.id] ?? 0}</span>
+                Rejected: {stageCounts.rejected}
               </button>
-            )
-          })
-        }
-      </div>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHideEmptyCols(p => !p)}
+              className={`text-xs border rounded-full px-3 py-1 font-medium transition-colors cursor-pointer ${
+                hideEmptyCols
+                  ? 'bg-[#F0FDFA] border-[#0F766E]/40 text-[#0F766E]'
+                  : 'bg-white border-[#E8E4DD] text-[#6B6B6B] hover:text-[#1C1C1C]'
+              }`}
+            >
+              {hideEmptyCols ? 'Show all stages' : 'Hide empty stages'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Content */}
       {loading ? (
-        <div className="flex gap-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="min-w-[260px]">
-              <Skeleton className="h-6 w-32 mb-3" />
+        <div className="flex gap-3.5 overflow-x-auto pb-2">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="flex-1 min-w-[205px] bg-[#F5F3EF]/80 border border-[#E8E4DD] rounded-2xl p-3 min-h-[420px]">
+              <Skeleton className="h-5 w-28 mb-3" />
               {[0, 1].map(j => (
-                <div key={j} className="bg-white border border-[#E8E4DD] rounded-xl p-4 mb-2.5">
+                <div key={j} className="bg-white border border-[#E8E4DD] rounded-xl p-3.5 mb-2.5">
                   <Skeleton className="h-4 w-3/4 mb-2" />
                   <Skeleton className="h-3 w-1/2 mb-2" />
                   <Skeleton className="h-3 w-2/3" />
@@ -501,7 +650,7 @@ function CandidatesContent() {
           ))}
         </div>
       ) : candidates.length === 0 ? (
-        <div className="bg-white border border-[#E8E4DD] rounded-xl p-16 text-center shadow-sm">
+        <div className="bg-white border border-[#E8E4DD] rounded-2xl p-16 text-center shadow-sm">
           <Users className="w-10 h-10 text-[#D1C9BB] mx-auto mb-3" strokeWidth={1.5} />
           <p className="font-medium text-[#1C1C1C]">No candidates yet</p>
           <p className="text-sm text-[#6B6B6B] mt-1">Candidates will appear here once they apply to your jobs</p>
@@ -510,18 +659,37 @@ function CandidatesContent() {
         <>
           {/* Kanban */}
           {view === 'kanban' && (
-            <div className="flex gap-4 overflow-x-auto pb-4">
-              {STAGES.map(stage => (
-                <KanbanColumn
-                  key={stage.id}
-                  stageId={stage.id}
-                  label={stage.label}
-                  color={stage.color}
-                  count={byStage[stage.id]?.length ?? 0}
-                  apps={byStage[stage.id] ?? []}
-                />
-              ))}
-            </div>
+            visibleKanbanStages.length === 0 ? (
+              <div className="bg-white border border-[#E8E4DD] rounded-2xl p-14 text-center shadow-sm">
+                <Users className="w-9 h-9 text-[#D1C9BB] mx-auto mb-2" strokeWidth={1.5} />
+                <p className="text-sm font-medium text-[#1C1C1C]">No matching candidates in visible stages</p>
+                <button
+                  onClick={() => { setHideEmptyCols(false); setStageFilter('all'); setJobFilter('all'); setMinScoreFilter(''); setSearch('') }}
+                  className="mt-3 text-xs font-medium text-[#0F766E] hover:underline cursor-pointer"
+                >
+                  Show all stages
+                </button>
+              </div>
+            ) : (
+              <div className="flex gap-3.5 overflow-x-auto pb-2 items-stretch">
+                {visibleKanbanStages.map(stage => (
+                  <KanbanColumn
+                    key={stage.id}
+                    stageId={stage.id}
+                    label={stage.label}
+                    color={stage.color}
+                    count={byStage[stage.id]?.length ?? 0}
+                    apps={byStage[stage.id] ?? []}
+                    activeCardMenu={activeRowMenu}
+                    onToggleCardMenu={(id) => setActiveRowMenu(prev => prev === id ? null : id)}
+                    onMoveStage={(app) => { setActiveRowMenu(null); setSelectedStage(app.stage); setStageTarget(app) }}
+                    onScheduleInterview={(app) => { setActiveRowMenu(null); setInterviewTarget(app) }}
+                    onSendAssessment={openSendAssessment}
+                    onReject={(app) => handleStageUpdate(app._id, 'rejected')}
+                  />
+                ))}
+              </div>
+            )
           )}
 
           {/* List */}
@@ -604,15 +772,7 @@ function CandidatesContent() {
                             Schedule Interview
                           </button>
                           <button
-                            onClick={() => {
-                              setActiveRowMenu(null)
-                              const matched = assessmentsList.find(a => {
-                                const linked = typeof a.jobId === 'object' && a.jobId ? a.jobId._id : a.jobId
-                                return linked === app.jobId?._id
-                              })
-                              setSelectedAssessId(matched?._id ?? assessmentsList[0]?._id ?? '')
-                              setAssessTarget(app)
-                            }}
+                            onClick={() => openSendAssessment(app)}
                             className="w-full text-left px-3 py-2 text-xs text-[#1C1C1C] hover:bg-[#F5F3EF] cursor-pointer">
                             Send Assessment
                           </button>
