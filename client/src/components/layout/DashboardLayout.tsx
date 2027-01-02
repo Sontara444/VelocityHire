@@ -227,7 +227,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                 href={item.href}
                 onClick={() => setMobileNavOpen(false)}
                 className={[
-                  'flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors duration-150 cursor-pointer',
+                  'flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]/30',
                   isActive
                     ? 'bg-[#F0FDFA] text-[#0F766E] font-medium'
                     : 'text-[#6B6B6B] hover:bg-[#F5F3EF] hover:text-[#1C1C1C]',

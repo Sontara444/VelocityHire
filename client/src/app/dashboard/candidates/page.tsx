@@ -3,8 +3,8 @@
 import { useState, useEffect, useCallback, Suspense } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
-  Search, Filter, LayoutGrid, List, Clock, MapPin,
-  MoreHorizontal, Users, ArrowRight, X,
+  Search, LayoutGrid, List, Clock, MapPin,
+  MoreHorizontal, Users, ArrowRight, X, ClipboardCheck, Video, CheckCircle,
 } from 'lucide-react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -113,7 +113,6 @@ function Avatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' }) {
 
 function KanbanCard({
   app,
-  stageColor,
   menuOpen,
   onToggleMenu,
   onMoveStage,
@@ -122,7 +121,6 @@ function KanbanCard({
   onReject,
 }: {
   app: ApiApplication
-  stageColor: string
   menuOpen: boolean
   onToggleMenu: () => void
   onMoveStage: () => void
@@ -135,12 +133,9 @@ function KanbanCard({
   const score = app.scores?.overall ?? 0
   return (
     <div className="relative group" data-action-menu>
-      <Link href={`/dashboard/candidates/${app._id}`} className="block">
-        <div
-          className="bg-white border border-[#E8E4DD] rounded-xl p-3.5 hover:border-[#0F766E]/45 hover:shadow-sm transition-all cursor-pointer relative overflow-hidden"
-          style={{ borderLeftWidth: '3px', borderLeftColor: stageColor }}
-        >
-          <div className="flex items-start gap-2.5 mb-2 pr-6">
+      <Link href={`/dashboard/candidates/${app._id}`} className="block focus:outline-none">
+        <div className="bg-white border border-[#E8E4DD] rounded-xl p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-[#0F766E]/45 hover:shadow-sm transition-all cursor-pointer relative">
+          <div className="flex items-start gap-2.5 mb-2.5 pr-6">
             <Avatar name={name} size="sm" />
             <div className="flex-1 min-w-0">
               <p className="text-sm font-semibold text-[#1C1C1C] truncate leading-tight">{name}</p>
@@ -167,14 +162,18 @@ function KanbanCard({
           </div>
 
           {app.assessmentStatus && (
-            <div className="mt-2.5">
+            <div className="mt-2.5 pt-2 border-t border-[#F5F3EF]">
               <span
-                className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full"
+                className="inline-flex items-center gap-1.5 text-[10px] font-medium px-2 py-0.5 rounded-full"
                 style={{
                   color: ASSESSMENT_STATUS_META[app.assessmentStatus].color,
                   backgroundColor: ASSESSMENT_STATUS_META[app.assessmentStatus].bg,
                 }}
               >
+                <span
+                  className="w-1.5 h-1.5 rounded-full"
+                  style={{ backgroundColor: ASSESSMENT_STATUS_META[app.assessmentStatus].color }}
+                />
                 Assessment: {ASSESSMENT_STATUS_META[app.assessmentStatus].label}
               </span>
             </div>
@@ -190,8 +189,8 @@ function KanbanCard({
           onToggleMenu()
         }}
         aria-label="Candidate actions"
-        className={`absolute top-2.5 right-2.5 p-1 rounded-md text-[#9CA3AF] hover:text-[#1C1C1C] hover:bg-[#F5F3EF] transition-opacity cursor-pointer ${
-          menuOpen ? 'opacity-100 bg-[#F5F3EF] text-[#1C1C1C]' : 'opacity-0 group-hover:opacity-100'
+        className={`absolute top-2.5 right-2.5 p-1 rounded-md text-[#9CA3AF] hover:text-[#1C1C1C] hover:bg-[#F5F3EF] transition-all cursor-pointer ${
+          menuOpen ? 'opacity-100 bg-[#F5F3EF] text-[#1C1C1C]' : 'opacity-60 group-hover:opacity-100'
         }`}
       >
         <MoreHorizontal className="w-4 h-4" strokeWidth={1.5} />
@@ -254,8 +253,8 @@ function KanbanColumn({
   onReject: (app: ApiApplication) => void
 }) {
   return (
-    <div className="flex-1 min-w-[205px] bg-[#F5F3EF]/80 border border-[#E8E4DD] rounded-2xl p-3 flex flex-col min-h-[440px]">
-      <div className="flex items-center justify-between px-1 pb-2.5 mb-2.5 border-b border-[#E8E4DD]/80">
+    <div className="flex-1 min-w-[200px] bg-[#F4F1EA]/90 border border-[#E8E4DD] rounded-xl p-2.5 flex flex-col">
+      <div className="flex items-center justify-between px-1.5 py-1.5 mb-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: color }} />
           <span className="text-xs font-semibold text-[#1C1C1C] tracking-tight truncate">{label}</span>
@@ -264,12 +263,11 @@ function KanbanColumn({
           {count}
         </span>
       </div>
-      <div className="flex-1 flex flex-col gap-2.5">
+      <div className="flex-1 flex flex-col gap-2">
         {apps.map(app => (
           <KanbanCard
             key={app._id}
             app={app}
-            stageColor={color}
             menuOpen={activeCardMenu === app._id}
             onToggleMenu={() => onToggleCardMenu(app._id)}
             onMoveStage={() => onMoveStage(app)}
@@ -279,9 +277,8 @@ function KanbanColumn({
           />
         ))}
         {apps.length === 0 && (
-          <div className="flex-1 border border-dashed border-[#DFDAD0] bg-white/40 rounded-xl flex flex-col items-center justify-center gap-1.5 py-10 text-center">
-            <Users className="w-4 h-4 text-[#C2BDB2]" strokeWidth={1.5} />
-            <span className="text-[11px] text-[#9CA3AF]">No candidates</span>
+          <div className="flex-1 min-h-[120px] flex items-center justify-center py-6 text-center">
+            <span className="text-xs text-[#A39E93]">No candidates</span>
           </div>
         )}
       </div>
@@ -301,7 +298,6 @@ function CandidatesContent() {
   const [stageFilter, setStageFilter] = useState('all')
   const [jobFilter, setJobFilter] = useState(initialJob)
   const [minScoreFilter, setMinScoreFilter] = useState('')
-  const [filterOpen, setFilterOpen] = useState(false)
   const [hideEmptyCols, setHideEmptyCols] = useState(false)
   const [activeRowMenu, setActiveRowMenu] = useState<string | null>(null)
   const [candidates, setCandidates] = useState<ApiApplication[]>([])
@@ -476,38 +472,30 @@ function CandidatesContent() {
     if (hideEmptyCols && (byStage[s.id]?.length ?? 0) === 0) return false
     return true
   })
-  const kanbanCount = visibleKanbanStages.reduce((sum, s) => sum + (byStage[s.id]?.length ?? 0), 0)
+
+  const screeningAndTestCount = (stageCounts.screened ?? 0) + (stageCounts.assessment ?? 0)
+  const interviewStageCount = stageCounts.interview ?? 0
+  const decisionStageCount = (stageCounts.shortlisted ?? 0) + (stageCounts.hired ?? 0)
 
   return (
-    <div className="bg-[#FAF8F5] min-h-full p-8 flex flex-col">
+    <div className="bg-[#FAF8F5] min-h-full p-8">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-semibold text-[#1C1C1C] tracking-tight">Candidate Pipeline</h1>
           <p className="text-[#6B6B6B] text-sm mt-1">Manage and track candidates across all hiring stages</p>
         </div>
         <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9CA3AF]" strokeWidth={1.5} />
-            <input
-              type="text"
-              placeholder="Filter by name, role..."
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              className="bg-white border border-[#E8E4DD] rounded-lg pl-9 pr-4 py-2 text-sm text-[#1C1C1C] placeholder-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-colors w-52"
-            />
-          </div>
-          <button
-            onClick={() => setFilterOpen(p => !p)}
-            className={`flex items-center gap-1.5 border rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer ${
-              filterOpen || hasActiveFilters
-                ? 'bg-[#F0FDFA] border-[#0F766E]/40 text-[#0F766E]'
-                : 'bg-white border-[#E8E4DD] text-[#6B6B6B] hover:text-[#1C1C1C]'
-            }`}
-          >
-            <Filter className="w-4 h-4" strokeWidth={1.5} />Filter
-          </button>
-          <div className="bg-white border border-[#E8E4DD] rounded-lg p-0.5 flex">
+          {(stageCounts.rejected ?? 0) > 0 && (
+            <button
+              type="button"
+              onClick={() => { setStageFilter('rejected'); setView('list') }}
+              className="text-xs bg-white border border-[#E8E4DD] hover:border-[#FECACA] text-[#DC2626] rounded-lg px-3 py-2 font-medium transition-colors cursor-pointer shadow-sm"
+            >
+              Rejected ({stageCounts.rejected})
+            </button>
+          )}
+          <div className="bg-white border border-[#E8E4DD] rounded-lg p-0.5 flex shadow-sm">
             {(['kanban', 'list'] as const).map(v => (
               <button
                 key={v}
@@ -524,40 +512,92 @@ function CandidatesContent() {
         </div>
       </div>
 
-      {/* Filter Panel */}
-      {filterOpen && (
-        <div className="bg-white border border-[#E8E4DD] rounded-xl p-4 mb-4 flex flex-wrap items-end gap-3 shadow-sm">
-          <div>
-            <label className="block text-[11px] font-medium text-[#6B6B6B] mb-1">Job Role</label>
-            <select value={jobFilter} onChange={e => setJobFilter(e.target.value)}
-              className="border border-[#E8E4DD] rounded-lg px-3 py-1.5 text-xs bg-white">
-              <option value="all">All Jobs</option>
-              {jobsList.map(j => <option key={j._id} value={j._id}>{j.title}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="block text-[11px] font-medium text-[#6B6B6B] mb-1">Stage</label>
-            <select value={stageFilter} onChange={e => setStageFilter(e.target.value)}
-              className="border border-[#E8E4DD] rounded-lg px-3 py-1.5 text-xs bg-white">
-              <option value="all">All Stages</option>
-              {ALL_STAGE_OPTIONS.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="block text-[11px] font-medium text-[#6B6B6B] mb-1">Min AI Score</label>
-            <input type="number" min={0} max={100} value={minScoreFilter} onChange={e => setMinScoreFilter(e.target.value)}
-              placeholder="e.g. 75" className="w-24 border border-[#E8E4DD] rounded-lg px-3 py-1.5 text-xs bg-white" />
-          </div>
-          {hasActiveFilters && (
-            <button
-              onClick={() => { setStageFilter('all'); setJobFilter('all'); setMinScoreFilter(''); setSearch('') }}
-              className="text-xs text-[#0F766E] hover:underline px-2 py-1.5 cursor-pointer"
-            >
-              Reset filters
-            </button>
-          )}
+      {/* Stats Strip (consistent with Jobs / Assessments / Interviews) */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
+        {loading ? (
+          Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-16 rounded-xl" />)
+        ) : (
+          [
+            { label: 'Total Candidates',    value: candidates.length,     icon: Users,          color: '#0F766E' },
+            { label: 'Screened & Test',     value: screeningAndTestCount, icon: ClipboardCheck, color: '#D97706' },
+            { label: 'In Interview',        value: interviewStageCount,   icon: Video,          color: '#7C3AED' },
+            { label: 'Shortlisted & Hired', value: decisionStageCount,    icon: CheckCircle,    color: '#16A34A' },
+          ].map(s => (
+            <div key={s.label} className="bg-white border border-[#E8E4DD] rounded-xl px-4 py-3 flex items-center gap-3 shadow-sm">
+              <div className="p-2 rounded-lg bg-[#F5F3EF]">
+                <s.icon size={16} strokeWidth={1.5} style={{ color: s.color }} />
+              </div>
+              <div>
+                <p className="text-xl font-semibold text-[#1C1C1C] tabular-nums">{s.value}</p>
+                <p className="text-xs text-[#6B6B6B]">{s.label}</p>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Unified Filter Bar */}
+      <div className="bg-white border border-[#E8E4DD] rounded-xl p-2.5 mb-5 flex flex-wrap items-center gap-2.5 shadow-sm">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9CA3AF]" strokeWidth={1.5} />
+          <input
+            type="text"
+            placeholder="Filter by candidate name, email, or role..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            className="w-full bg-[#FAF8F5] border border-[#E8E4DD] rounded-lg pl-9 pr-3 py-1.5 text-sm text-[#1C1C1C] placeholder-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-colors"
+          />
         </div>
-      )}
+        <select
+          value={jobFilter}
+          onChange={e => setJobFilter(e.target.value)}
+          className="bg-white border border-[#E8E4DD] rounded-lg px-3 py-1.5 text-xs text-[#1C1C1C] cursor-pointer focus:outline-none focus:border-[#0F766E]"
+        >
+          <option value="all">All Jobs</option>
+          {jobsList.map(j => <option key={j._id} value={j._id}>{j.title}</option>)}
+        </select>
+        <select
+          value={stageFilter}
+          onChange={e => setStageFilter(e.target.value)}
+          className="bg-white border border-[#E8E4DD] rounded-lg px-3 py-1.5 text-xs text-[#1C1C1C] cursor-pointer focus:outline-none focus:border-[#0F766E]"
+        >
+          <option value="all">All Stages</option>
+          {ALL_STAGE_OPTIONS.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+        </select>
+        <input
+          type="number"
+          min={0}
+          max={100}
+          value={minScoreFilter}
+          onChange={e => setMinScoreFilter(e.target.value)}
+          placeholder="Min score"
+          className="w-24 bg-white border border-[#E8E4DD] rounded-lg px-2.5 py-1.5 text-xs text-[#1C1C1C] placeholder-[#9CA3AF] focus:outline-none focus:border-[#0F766E]"
+        />
+        {view === 'kanban' && (
+          <button
+            type="button"
+            onClick={() => setHideEmptyCols(p => !p)}
+            className={`text-xs border rounded-lg px-3 py-1.5 font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              hideEmptyCols
+                ? 'bg-[#F0FDFA] border-[#0F766E]/40 text-[#0F766E]'
+                : 'bg-[#FAF8F5] border-[#E8E4DD] text-[#6B6B6B] hover:text-[#1C1C1C]'
+            }`}
+          >
+            {hideEmptyCols ? 'Show Empty' : 'Hide Empty'}
+          </button>
+        )}
+        {(hasActiveFilters || hideEmptyCols) && (
+          <button
+            type="button"
+            onClick={() => {
+              setStageFilter('all'); setJobFilter('all'); setMinScoreFilter(''); setSearch(''); setHideEmptyCols(false)
+            }}
+            className="text-xs font-medium text-[#0F766E] hover:underline px-2 py-1.5 cursor-pointer whitespace-nowrap"
+          >
+            Reset
+          </button>
+        )}
+      </div>
 
       {actionNotice && (
         <div className="mb-4 flex items-center justify-between gap-3 bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E] rounded-lg px-4 py-2 text-xs">
@@ -578,69 +618,36 @@ function CandidatesContent() {
         </div>
       )}
 
-      {/* Summary / Stage bar */}
-      {view === 'list' ? (
-        <div className="flex gap-2 mb-5 flex-wrap">
-          {loading
-            ? Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-7 w-24 rounded-full" />)
-            : ALL_STAGE_OPTIONS.map(stage => {
-              const active = stageFilter === stage.id
-              return (
-                <button
-                  key={stage.id}
-                  onClick={() => setStageFilter(active ? 'all' : stage.id)}
-                  className={`border rounded-full px-3 py-1 text-xs flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    active ? 'bg-[#F0FDFA] border-[#0F766E]' : 'bg-white border-[#E8E4DD] hover:border-[#C8C4BD]'
-                  }`}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: stage.color }} />
-                  <span className="text-[#6B6B6B]">{stage.label}</span>
-                  <span className="font-semibold" style={{ color: stage.color }}>{stageCounts[stage.id] ?? 0}</span>
-                </button>
-              )
-            })
-          }
-        </div>
-      ) : (
-        <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
-          <div className="flex items-center gap-2 text-xs text-[#6B6B6B]">
-            <span className="bg-white border border-[#E8E4DD] rounded-full px-3 py-1 font-medium text-[#1C1C1C]">
-              {kanbanCount} {kanbanCount === 1 ? 'Candidate' : 'Candidates'}
-            </span>
-            {(stageCounts.rejected ?? 0) > 0 && (
+      {/* Stage filter pills for List view */}
+      {view === 'list' && !loading && (
+        <div className="flex gap-2 mb-4 flex-wrap">
+          {ALL_STAGE_OPTIONS.map(stage => {
+            const active = stageFilter === stage.id
+            return (
               <button
-                type="button"
-                onClick={() => { setStageFilter('rejected'); setView('list') }}
-                className="bg-white border border-[#E8E4DD] hover:border-[#FECACA] text-[#DC2626] rounded-full px-3 py-1 font-medium transition-colors cursor-pointer"
+                key={stage.id}
+                onClick={() => setStageFilter(active ? 'all' : stage.id)}
+                className={`border rounded-full px-3 py-1 text-xs flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  active ? 'bg-[#F0FDFA] border-[#0F766E]' : 'bg-white border-[#E8E4DD] hover:border-[#C8C4BD]'
+                }`}
               >
-                Rejected: {stageCounts.rejected}
+                <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: stage.color }} />
+                <span className="text-[#6B6B6B]">{stage.label}</span>
+                <span className="font-semibold" style={{ color: stage.color }}>{stageCounts[stage.id] ?? 0}</span>
               </button>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setHideEmptyCols(p => !p)}
-              className={`text-xs border rounded-full px-3 py-1 font-medium transition-colors cursor-pointer ${
-                hideEmptyCols
-                  ? 'bg-[#F0FDFA] border-[#0F766E]/40 text-[#0F766E]'
-                  : 'bg-white border-[#E8E4DD] text-[#6B6B6B] hover:text-[#1C1C1C]'
-              }`}
-            >
-              {hideEmptyCols ? 'Show all stages' : 'Hide empty stages'}
-            </button>
-          </div>
+            )
+          })}
         </div>
       )}
 
       {/* Content */}
       {loading ? (
-        <div className="flex gap-3.5 overflow-x-auto pb-2">
+        <div className="flex gap-3 overflow-x-auto pb-2">
           {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="flex-1 min-w-[205px] bg-[#F5F3EF]/80 border border-[#E8E4DD] rounded-2xl p-3 min-h-[420px]">
+            <div key={i} className="flex-1 min-w-[200px] bg-[#F4F1EA]/90 border border-[#E8E4DD] rounded-xl p-2.5 min-h-[180px]">
               <Skeleton className="h-5 w-28 mb-3" />
               {[0, 1].map(j => (
-                <div key={j} className="bg-white border border-[#E8E4DD] rounded-xl p-3.5 mb-2.5">
+                <div key={j} className="bg-white border border-[#E8E4DD] rounded-xl p-3.5 mb-2">
                   <Skeleton className="h-4 w-3/4 mb-2" />
                   <Skeleton className="h-3 w-1/2 mb-2" />
                   <Skeleton className="h-3 w-2/3" />
@@ -671,7 +678,7 @@ function CandidatesContent() {
                 </button>
               </div>
             ) : (
-              <div className="flex gap-3.5 overflow-x-auto pb-2 items-stretch">
+              <div className="flex gap-3 overflow-x-auto pb-2 items-stretch">
                 {visibleKanbanStages.map(stage => (
                   <KanbanColumn
                     key={stage.id}
